@@ -1,0 +1,9 @@
+id = "custom_capes_hzn"
+name = "Custom Capes"
+version = "4.1.0"
+description = "Physics-driven custom capes (PNG/GIF, cloth simulation, glow, glint, trails, elytra wings) and visual utilities for Horizon WASM."
+authors = ["Iuaititi"]
+license = "MIT"
+api = "0.2"
+side = "client"
+capabilities = ["registries"]

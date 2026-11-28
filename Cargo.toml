@@ -1,0 +1,19 @@
+[package]
+name = "custom-capes-horizon-wasm"
+version = "4.1.0"
+edition = "2024"
+publish = false
+license = "MIT"
+
+[package.metadata.horizon]
+sdk = "ae632edf48f6cae3ba52a5c81523ec712488c9cc"
+
+[dependencies]
+horizon-mod-api = { path = ".horizon/sdk/api/crates/horizon-mod-api" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+png = "0.17"
+gif = "0.13"
+
+# A mod is its own project, not a member of the game's workspace.
+[workspace]

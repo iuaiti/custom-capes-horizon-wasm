@@ -1,0 +1,136 @@
+name: Build Custom Capes Horizon WASM (.hmod)
+
+on:
+  push:
+    branches: [main, master]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      horizon_ref:
+        description: "rdbtCVS/horizon commit SHA or branch to build against"
+        required: false
+        default: "ae632edf48f6cae3ba52a5c81523ec712488c9cc"
+
+permissions:
+  contents: write
+
+env:
+  MOD_ID: custom_capes_hzn
+  HORIZON_REPO: https://github.com/rdbtCVS/horizon.git
+  DEFAULT_HORIZON_REF: ae632edf48f6cae3ba52a5c81523ec712488c9cc
+
+jobs:
+  build-wasm:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve Horizon revision
+        id: hzn
+        run: |
+          REF="${{ github.event.inputs.horizon_ref || env.DEFAULT_HORIZON_REF }}"
+          echo "ref=${REF}" >> "$GITHUB_OUTPUT"
+
+      - name: Clone rdbtCVS/horizon at pinned revision
+        run: |
+          rm -rf .horizon-upstream
+          git init .horizon-upstream
+          git -C .horizon-upstream remote add origin "${HORIZON_REPO}"
+          git -C .horizon-upstream fetch --depth 1 origin "${{ steps.hzn.outputs.ref }}"
+          git -C .horizon-upstream checkout FETCH_HEAD
+          RUST_VER="$(tr -d '\r\n ' < .horizon-upstream/tools/ci/rust-version)"
+          echo "RUST_VERSION=${RUST_VER}" >> "$GITHUB_ENV"
+          echo "Pinned Rust toolchain from Horizon: ${RUST_VER}"
+
+      - name: Install Rust toolchain (${{ env.RUST_VERSION }}) with wasm32 & rust-src
+        run: |
+          rustup toolchain install "${RUST_VERSION}" --profile minimal --component rust-src --target wasm32-unknown-unknown
+          rustup override set "${RUST_VERSION}"
+
+      - name: Cache Horizon cargo-horizon-mod & target artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            .horizon-upstream/target
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: ${{ runner.os }}-hzn-wasm-${{ steps.hzn.outputs.ref }}-${{ env.RUST_VERSION }}-${{ hashFiles('Cargo.toml', 'custom-capes-horizon-wasm/Cargo.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-hzn-wasm-${{ steps.hzn.outputs.ref }}-${{ env.RUST_VERSION }}-
+
+      - name: Build cargo-horizon-mod from Horizon upstream
+        run: |
+          cargo +${RUST_VERSION} build --release \
+            --manifest-path .horizon-upstream/Cargo.toml \
+            -p cargo-horizon-mod
+
+      - name: Stage mod inside Horizon game_tree and rewrite API dependency
+        run: |
+          SRC_DIR="."
+          if [ ! -f "${SRC_DIR}/Cargo.toml" ] && [ -f "custom-capes-horizon-wasm/Cargo.toml" ]; then
+            SRC_DIR="custom-capes-horizon-wasm"
+          fi
+          echo "MOD_SRC_DIR=${SRC_DIR}" >> "$GITHUB_ENV"
+          STAGE=".horizon-upstream/.mod-build"
+          rm -rf "${STAGE}"
+          mkdir -p "${STAGE}"
+          cp -R "${SRC_DIR}/Cargo.toml" "${SRC_DIR}/horizon-mod.toml" "${SRC_DIR}/icon.png" "${SRC_DIR}/assets" "${SRC_DIR}/src" "${STAGE}/"
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path(".horizon-upstream/.mod-build/Cargo.toml")
+          txt = p.read_text(encoding="utf-8")
+          txt = txt.replace(
+              '.horizon/sdk/api/crates/horizon-mod-api',
+              '../crates/horizon-mod-api',
+          )
+          p.write_text(txt, encoding="utf-8")
+          PY
+
+      - name: Run pure-Rust unit tests (lib)
+        run: |
+          cargo +${RUST_VERSION} test --manifest-path .horizon-upstream/.mod-build/Cargo.toml --lib
+
+      - name: Build WebAssembly .hmod via cargo horizon-mod build --wasm
+        run: |
+          export PATH="${PWD}/.horizon-upstream/target/release:${PATH}"
+          cd .horizon-upstream/.mod-build
+          cargo horizon-mod build --wasm
+
+      - name: Validate .hmod package via cargo horizon-mod check
+        run: |
+          export PATH="${PWD}/.horizon-upstream/target/release:${PATH}"
+          HMOD=".horizon-upstream/.mod-build/target/horizon-mod/${MOD_ID}.hmod"
+          test -f "${HMOD}"
+          cargo horizon-mod check "${HMOD}" --json | tee check-report.json
+          python3 - <<'PY'
+          import json
+          report = json.load(open("check-report.json", "r", encoding="utf-8"))
+          assert report.get("wasm") is True, f"Expected wasm=true, got: {report}"
+          assert report.get("id") == "custom_capes_hzn", f"Unexpected id: {report}"
+          print("Verified .hmod package:", json.dumps(report, indent=2))
+          PY
+
+      - name: Collect dist artifacts and SHA256
+        run: |
+          mkdir -p dist
+          MOD_VER="$(python3 -c 'import tomllib, os; d=os.environ.get("MOD_SRC_DIR","."); print(tomllib.load(open(f"{d}/horizon-mod.toml","rb"))["version"])')"
+          cp ".horizon-upstream/.mod-build/target/horizon-mod/${MOD_ID}.hmod" "dist/${MOD_ID}.hmod"
+          cp ".horizon-upstream/.mod-build/target/horizon-mod/${MOD_ID}.hmod" "dist/${MOD_ID}-${MOD_VER}.hmod"
+          (cd dist && sha256sum *.hmod > SHA256SUMS.txt)
+          ls -lh dist/
+
+      - name: Upload .hmod build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: custom-capes-horizon-wasm-hmod
+          path: dist/
+
+      - name: Publish GitHub Release on tag push
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/*.hmod
+            dist/SHA256SUMS.txt
