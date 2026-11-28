@@ -10,7 +10,7 @@ use cloth::{CapeCloth, CapeTrail, Medium, StepEnv, StickSimulation};
 use environment::CapeEnvironment;
 use style::{CapeMaterial, CapeShape};
 use std::collections::HashMap;
-use vanilla::{CapePhysicsMode, VanillaCapeState};
+pub use vanilla::{CapePhysicsMode, VanillaCapeState};
 
 #[derive(Clone, Debug)]
 pub struct PlayerCapeSim {
