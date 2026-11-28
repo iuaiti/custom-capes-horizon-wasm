@@ -2,6 +2,7 @@
 
 use crate::config::ModConfig;
 use crate::physics::style::{CapeMaterial, CapeShape};
+use crate::physics::vanilla::CapePhysicsMode;
 use crate::utilities::waypoints::{Waypoint, WaypointStore, WAYPOINT_PALETTE, sanitize_name};
 use mod_api::{ClientHost, Command, Text};
 
@@ -11,6 +12,7 @@ pub fn registered_commands() -> Vec<Command> {
         Command::new("capes reload"),
         Command::new("capes list"),
         Command::new("capes equip <id:word>"),
+        Command::new("capes physics <mode:word>"),
         Command::new("capes shape <shape:word>"),
         Command::new("capes material <material:word>"),
         Command::new("capes player <player:word> <cape:word>"),
@@ -78,6 +80,15 @@ pub fn handle_command(
                     msg(host, format!("Unknown cape '{}'. Use /capes list.", target));
                 }
             }
+            Some("physics") => {
+                let Some(val) = parts.get(2).and_then(|s| CapePhysicsMode::from_name(s)) else {
+                    msg(host, "Physics modes: vanilla, stick, cloth");
+                    return true;
+                };
+                cfg.physics_mode = val as u8;
+                actions.push(CommandAction::SaveConfig);
+                msg(host, format!("Cape physics set to {}.", val.label()));
+            }
             Some("shape") => {
                 let Some(val) = parts.get(2).and_then(|s| CapeShape::from_name(s)) else {
                     msg(host, "Shapes: classic, tattered, pointed, short, royal, tassels");
@@ -127,7 +138,7 @@ pub fn handle_command(
                 }
             }
             _ => {
-                msg(host, "Subcommands: equip, shape, material, player, list, reload, photo, zoom");
+                msg(host, "Subcommands: equip, physics, shape, material, player, list, reload, photo, zoom");
             }
         }
         return true;

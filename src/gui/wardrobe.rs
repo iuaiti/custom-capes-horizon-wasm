@@ -36,7 +36,7 @@ pub enum GuiAction {
     ReloadCapes,
     CycleShape,
     CycleMaterial,
-    ToggleCloth,
+    CyclePhysicsMode,
     StepMotion(i16),
     CycleParticles,
     ToggleGlow,
@@ -375,7 +375,7 @@ impl WardrobeScreenState {
         let mat = CapeMaterial::from_index(cfg.material as usize);
         let part = ParticleEffectKind::from_index(cfg.particle_effect as usize);
 
-        self.draw_toggle_row(draw, mouse, [x0, by + 4.0, half, 18.0], "Physics", if cfg.cloth_physics { "Cloth 11x17" } else { "Classic Stick" }, GuiAction::ToggleCloth);
+        self.draw_toggle_row(draw, mouse, [x0, by + 4.0, half, 18.0], "Physics", cfg.physics_mode().label(), GuiAction::CyclePhysicsMode);
         self.draw_toggle_row(draw, mouse, [x1, by + 4.0, half, 18.0], "Shape", shape.label(), GuiAction::CycleShape);
         self.draw_toggle_row(draw, mouse, [x0, by + 26.0, half, 18.0], "Material", mat.label(), GuiAction::CycleMaterial);
         self.draw_toggle_row(draw, mouse, [x1, by + 26.0, half, 18.0], "Particles", part.label(), GuiAction::CycleParticles);
@@ -540,8 +540,8 @@ impl WardrobeScreenState {
                     cfg.material = (cfg.material + 1) % 4;
                     self.save_requested = true;
                 }
-                GuiAction::ToggleCloth => {
-                    cfg.cloth_physics = !cfg.cloth_physics;
+                GuiAction::CyclePhysicsMode => {
+                    cfg.physics_mode = (cfg.physics_mode + 1) % 3;
                     self.save_requested = true;
                 }
                 GuiAction::StepMotion(d) => {

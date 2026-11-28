@@ -1,6 +1,7 @@
 //! Persisted configuration (`config.json`, `waypoints.json`) and Horizon Settings registration sync.
 
 use crate::physics::style::{CapeMaterial, CapeShape};
+use crate::physics::vanilla::CapePhysicsMode;
 use mod_api::{ClientHost, ConfigFiles, ConfigPath, SettingSpec};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -242,7 +243,8 @@ impl Default for NametagBadgeConfig {
 pub struct ModConfig {
     pub capes_enabled: bool,
     pub equipped_cape: String,
-    pub cloth_physics: bool,
+    /// `0 = Vanilla`, `1 = Classic Stick`, `2 = Cloth 11x17`
+    pub physics_mode: u8,
     pub shape: u8,
     pub material: u8,
     pub motion: u8,
@@ -270,7 +272,7 @@ impl Default for ModConfig {
         Self {
             capes_enabled: true,
             equipped_cape: "royal".to_owned(),
-            cloth_physics: true,
+            physics_mode: CapePhysicsMode::Vanilla as u8,
             shape: 0,
             material: 0,
             motion: 100,
@@ -297,6 +299,7 @@ impl Default for ModConfig {
 
 impl ModConfig {
     pub fn clamp(&mut self) {
+        self.physics_mode = self.physics_mode.min(2);
         self.shape = self.shape.min(5);
         self.material = self.material.min(3);
         self.motion = self.motion.min(100);
@@ -319,6 +322,10 @@ impl ModConfig {
         if self.equipped_cape.trim().is_empty() {
             self.equipped_cape = "royal".to_owned();
         }
+    }
+
+    pub fn physics_mode(&self) -> CapePhysicsMode {
+        CapePhysicsMode::from_index(self.physics_mode as usize)
     }
 
     pub fn cape_shape(&self) -> CapeShape {
@@ -362,8 +369,8 @@ impl ModConfig {
         if let Some(v) = host.setting_bool("capes_enabled") {
             self.capes_enabled = v;
         }
-        if let Some(v) = host.setting_bool("cloth_physics") {
-            self.cloth_physics = v;
+        if let Some(v) = host.setting_choice("physics_mode") {
+            self.physics_mode = v.min(2) as u8;
         }
         if let Some(v) = host.setting_choice("shape") {
             self.shape = v.min(5) as u8;
@@ -431,8 +438,11 @@ impl ModConfig {
 
     pub fn push_host_settings(&self, host: &dyn ClientHost) {
         host.set_setting(MOD_ID, "capes_enabled", if self.capes_enabled { "true" } else { "false" });
-        host.set_setting(MOD_ID, "cloth_physics", if self.cloth_physics { "true" } else { "false" });
+        host.set_setting(MOD_ID, "physics_mode", &self.physics_mode.to_string());
+        host.set_setting(MOD_ID, "shape", &self.shape.to_string());
+        host.set_setting(MOD_ID, "material", &self.material.to_string());
         host.set_setting(MOD_ID, "motion", &self.motion.to_string());
+        host.set_setting(MOD_ID, "particles", &self.particle_effect.to_string());
         host.set_setting(MOD_ID, "glow", if self.glow_enabled { "true" } else { "false" });
         host.set_setting(MOD_ID, "enchanted", if self.enchanted_glint { "true" } else { "false" });
         host.set_setting(MOD_ID, "trail", if self.motion_trail { "true" } else { "false" });
@@ -442,10 +452,11 @@ impl ModConfig {
         host.set_setting(MOD_ID, "zoom_enabled", if self.zoom.enabled { "true" } else { "false" });
         host.set_setting(MOD_ID, "zoom_factor", &format!("{:.1}", self.zoom.default_factor));
         host.set_setting(MOD_ID, "crosshair_enabled", if self.crosshair.enabled { "true" } else { "false" });
+        host.set_setting(MOD_ID, "crosshair_style", &self.crosshair.style.to_string());
         host.set_setting(MOD_ID, "waypoints_enabled", if self.waypoints.enabled { "true" } else { "false" });
         host.set_setting(MOD_ID, "block_outline_enabled", if self.block_outline.enabled { "true" } else { "false" });
         host.set_setting(MOD_ID, "ore_highlights", if self.block_outline.ore_highlights { "true" } else { "false" });
-        host.set_setting(MOD_ID, "block_outline_color", &format!("{:06X}", self.block_outline.rgb & 0x00FF_FFFF));
+        host.set_setting(MOD_ID, "block_outline_color", &format!("#{:06x}", self.block_outline.rgb & 0x00FF_FFFF));
         host.set_setting(MOD_ID, "fire_height", &self.low_fire.fire_height.to_string());
         host.set_setting(MOD_ID, "nametag_badge", if self.nametag_badge.enabled { "true" } else { "false" });
     }
@@ -455,8 +466,13 @@ pub fn setting_specs() -> Vec<SettingSpec> {
     vec![
         SettingSpec::toggle("capes_enabled", "custom_capes_hzn.setting.capes_enabled", true)
             .tooltip("custom_capes_hzn.setting.capes_enabled.tip"),
-        SettingSpec::toggle("cloth_physics", "custom_capes_hzn.setting.cloth_physics", true)
-            .tooltip("custom_capes_hzn.setting.cloth_physics.tip"),
+        SettingSpec::choice(
+            "physics_mode",
+            "custom_capes_hzn.setting.physics_mode",
+            CapePhysicsMode::LABELS,
+            0,
+        )
+        .tooltip("custom_capes_hzn.setting.physics_mode.tip"),
         SettingSpec::choice(
             "shape",
             "custom_capes_hzn.setting.shape",
@@ -526,5 +542,13 @@ mod tests {
         let parsed: ModConfig = serde_json::from_slice(&json).unwrap();
         assert_eq!(parsed.equipped_cape, "royal");
         assert_eq!(parsed.shape, 5);
+    }
+
+    #[test]
+    fn legacy_cloth_config_defaults_to_vanilla_physics() {
+        let legacy_json = br#"{"equipped_cape":"royal","cloth_physics":true}"#;
+        let parsed: ModConfig = serde_json::from_slice(legacy_json).unwrap();
+        assert_eq!(parsed.physics_mode(), CapePhysicsMode::Vanilla);
+        assert_eq!(parsed.physics_mode, 0);
     }
 }

@@ -18,9 +18,9 @@ use config::{MOD_ID, ModConfig, setting_specs};
 use gui::wardrobe::{
     PAUSE_BTN_RECT, SCREEN_ID, TITLE_BTN_RECT, WardrobeScreenState, draw_quick_button, over,
 };
-use physics::SimulationManager;
 use physics::environment::RegisteredParticles;
 use physics::style::{CapeMaterial, CapeShape};
+use physics::{CapePhysicsMode, SimulationManager};
 use render::cape_renderer::{render_player_cape, submit_motion_trails};
 use utilities::block_outline::{PendingHighlight, submit_outline};
 use utilities::crosshair::draw_crosshair;
@@ -393,6 +393,8 @@ impl Hooks for CustomCapesMod {
                 let sprinting = ent.is_sprinting(host).unwrap_or(false);
                 let riding = ent.is_passenger(host).unwrap_or(false);
                 let in_water = ent.is_in_water(host).unwrap_or(false);
+                let swimming = ent.pose(host) == Some("swimming");
+                let on_ground = ent.on_ground(host).unwrap_or_else(|| vel[1].abs() < 0.08);
                 let under_water = is_swimming_or_submerged(
                     host,
                     ent,
@@ -412,6 +414,7 @@ impl Hooks for CustomCapesMod {
                     .living(ent)
                     .map(|l| (l.is_gliding(host).unwrap_or(false), l.health(host).unwrap_or(20.0)))
                     .unwrap_or((false, 20.0));
+                let alive = health > 0.0;
 
                 st.waypoints.track_death_transition(
                     health,
@@ -433,9 +436,12 @@ impl Hooks for CustomCapesMod {
                     [vel[0] as f32, vel[1] as f32, vel[2] as f32],
                     body_yaw,
                     head_yaw - body_yaw,
+                    on_ground,
+                    alive,
                     crouching,
                     sprinting,
                     gliding,
+                    swimming,
                     riding,
                     in_water,
                     under_water,
@@ -446,7 +452,7 @@ impl Hooks for CustomCapesMod {
                     shape,
                     mat,
                     motion_scale,
-                    st.config.cloth_physics,
+                    st.config.physics_mode(),
                     st.config.cape_fx,
                 );
 
@@ -509,6 +515,8 @@ impl Hooks for CustomCapesMod {
                 riding,
                 in_water,
                 under_water,
+                visually_swimming,
+                invisible_or_spectator,
                 on_fire,
                 gliding,
                 wearing_elytra,
@@ -520,6 +528,11 @@ impl Hooks for CustomCapesMod {
                 let sp = ent.is_sprinting(host).unwrap_or(false);
                 let rd = ent.is_passenger(host).unwrap_or(false);
                 let iw = ent.is_in_water(host).unwrap_or(false);
+                let pose = ent.pose(host);
+                let vs = pose == Some("swimming");
+                let inv = ent.is_invisible(host).unwrap_or(false);
+                let spec = ent.spectator(host).unwrap_or(false);
+                let hidden = inv || spec || pose == Some("sleeping");
                 let uw = is_swimming_or_submerged(
                     host,
                     ent,
@@ -550,37 +563,54 @@ impl Hooks for CustomCapesMod {
                         (is_gl, has_el, has_chest)
                     })
                     .unwrap_or((false, false, false));
-                (wp, [v[0] as f32, v[1] as f32, v[2] as f32], cr, sp, rd, iw, uw, of, gl, el, chest)
+                (wp, [v[0] as f32, v[1] as f32, v[2] as f32], cr, sp, rd, iw, uw, vs, hidden, of, gl, el, chest)
             } else {
-                ([0.0; 3], [0.0; 3], false, false, false, false, false, false, false, false, false)
+                ([0.0; 3], [0.0; 3], false, false, false, false, false, false, false, false, false, false, false)
             };
 
             let shape = st.config.cape_shape();
             let mat = st.config.cape_material();
             let motion_scale = f32::from(st.config.motion) / 100.0;
-            let use_cloth = st.config.cloth_physics;
+            let physics_mode = st.config.physics_mode();
             let fx = st.config.cape_fx;
             let cfg_clone = st.config.clone();
             let accent = def.accent_rgb;
             let dim = current_dimension_str(host);
 
             let sim = if event.who.local {
-                st.sims
+                let s = st
+                    .sims
                     .players
                     .entry(eid)
-                    .or_insert_with(|| physics::PlayerCapeSim::new(shape, eid))
+                    .or_insert_with(|| physics::PlayerCapeSim::new(shape, eid));
+                if !s.vanilla.initialized {
+                    s.vanilla.tick(
+                        st.tick_count,
+                        world_pos,
+                        vel,
+                        event.player.on_ground,
+                        event.player.death_time == 0,
+                        visually_swimming,
+                        riding,
+                        gliding,
+                    );
+                }
+                s
             } else {
                 st.sims.step_player(
                     eid,
                     st.tick_count,
-                    0.025,
+                    0.05,
                     world_pos,
                     vel,
                     event.player.body_yaw,
                     event.player.head_yaw,
+                    event.player.on_ground,
+                    event.player.death_time == 0,
                     crouching,
                     sprinting,
                     gliding,
+                    visually_swimming,
                     riding,
                     in_water,
                     under_water,
@@ -591,15 +621,15 @@ impl Hooks for CustomCapesMod {
                     shape,
                     mat,
                     motion_scale,
-                    use_cloth,
+                    physics_mode,
                     fx,
                 )
             };
 
-            let spd = if cfg_clone.cloth_physics {
-                sim.cloth.avg_speed
-            } else {
-                sim.stick.speed
+            let spd = match cfg_clone.physics_mode() {
+                CapePhysicsMode::Vanilla => sim.vanilla.speed_px_s(),
+                CapePhysicsMode::Stick => sim.stick.speed,
+                CapePhysicsMode::Cloth => sim.cloth.avg_speed,
             };
             if event.who.local {
                 sim.env.maybe_play_rustle(host, now_ms, spd, world_pos, cfg_clone.cape_sounds);
@@ -610,12 +640,18 @@ impl Hooks for CustomCapesMod {
                 event.parts,
                 &binding,
                 glow_binding.as_ref(),
+                &sim.vanilla,
                 &sim.cloth,
                 &sim.stick,
                 &sim.env,
                 &cfg_clone,
                 eid,
+                event.player.partial,
+                event.player.pitch,
                 gliding,
+                in_water,
+                visually_swimming,
+                invisible_or_spectator,
                 wearing_elytra,
                 wearing_chestplate,
                 event.player.body_yaw,

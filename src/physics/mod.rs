@@ -1,17 +1,20 @@
-//! Per-player cape simulation manager tying cloth/stick physics and environmental effects together.
+//! Per-player cape simulation manager tying vanilla, stick/cloth physics, and environmental effects together.
 
 pub mod cloth;
 pub mod environment;
 pub mod math;
 pub mod style;
+pub mod vanilla;
 
 use cloth::{CapeCloth, CapeTrail, Medium, StepEnv, StickSimulation};
 use environment::CapeEnvironment;
 use style::{CapeMaterial, CapeShape};
 use std::collections::HashMap;
+use vanilla::{CapePhysicsMode, VanillaCapeState};
 
 #[derive(Clone, Debug)]
 pub struct PlayerCapeSim {
+    pub vanilla: VanillaCapeState,
     pub cloth: CapeCloth,
     pub stick: StickSimulation,
     pub env: CapeEnvironment,
@@ -22,6 +25,7 @@ pub struct PlayerCapeSim {
 impl PlayerCapeSim {
     pub fn new(shape: CapeShape, entity_id: u32) -> Self {
         Self {
+            vanilla: VanillaCapeState::new(),
             cloth: CapeCloth::new(shape),
             stick: StickSimulation::new(),
             env: CapeEnvironment::new(entity_id ^ 0x9E37_79B9),
@@ -47,9 +51,12 @@ impl SimulationManager {
         velocity: [f32; 3],
         body_yaw_deg: f32,
         head_yaw_rel_deg: f32,
+        on_ground: bool,
+        alive: bool,
         crouching: bool,
         sprinting: bool,
         gliding: bool,
+        swimming: bool,
         riding: bool,
         in_water: bool,
         under_water: bool,
@@ -60,7 +67,7 @@ impl SimulationManager {
         shape: CapeShape,
         material: CapeMaterial,
         motion_scale: f32,
-        use_cloth: bool,
+        physics_mode: CapePhysicsMode,
         fx_enabled: bool,
     ) -> &mut PlayerCapeSim {
         let sim = self
@@ -90,31 +97,44 @@ impl SimulationManager {
             fx_enabled,
         );
 
-        let step_env = StepEnv {
-            dt,
-            body_yaw_deg,
-            head_yaw_rel_deg,
-            crouching,
-            sprinting,
-            gliding,
-            riding,
-            medium,
+        sim.vanilla.tick(
+            tick_count,
             world_pos,
             velocity,
-            wind_x: sim.env.wind_x,
-            wind_z: sim.env.wind_z,
-            wetness: sim.env.wetness,
-            nether_heat: sim.env.nether_heat,
-            end_float: sim.env.end_float,
-            music_pulse: sim.env.music_pulse,
-            shape,
-            material,
-            motion_scale,
-        };
+            on_ground,
+            alive,
+            swimming,
+            riding,
+            gliding,
+        );
 
-        sim.stick.step(&step_env);
-        if use_cloth {
-            sim.cloth.step(&step_env, Some(&sim.stick));
+        if physics_mode != CapePhysicsMode::Vanilla {
+            let step_env = StepEnv {
+                dt,
+                body_yaw_deg,
+                head_yaw_rel_deg,
+                crouching,
+                sprinting,
+                gliding,
+                riding,
+                medium,
+                world_pos,
+                velocity,
+                wind_x: sim.env.wind_x,
+                wind_z: sim.env.wind_z,
+                wetness: sim.env.wetness,
+                nether_heat: sim.env.nether_heat,
+                end_float: sim.env.end_float,
+                music_pulse: sim.env.music_pulse,
+                shape,
+                material,
+                motion_scale,
+            };
+
+            sim.stick.step(&step_env);
+            if physics_mode == CapePhysicsMode::Cloth {
+                sim.cloth.step(&step_env, Some(&sim.stick));
+            }
         }
         sim.trail.tick((dt * 1000.0).round().clamp(1.0, 200.0) as u32);
         sim

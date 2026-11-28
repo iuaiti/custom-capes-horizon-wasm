@@ -6,12 +6,12 @@ Clean-room **WebAssembly (`mod.wasm`)** port of **Custom Capes 4.1.0** for **Hor
 
 ## Features
 
-### 1. Custom Capes & 3D Cloth Simulation
-- **Dual Physics Modes**:
-  - **Cloth Physics (`11×17` Verlet lattice)**: 187 vertices with structural, shear, and bend springs, torso-frame rotation damping, riding/crouching/body collision response, sudden-turn smoothing, and teleport reset protection.
-  - **Classic Stick (`16`-point spine)**: Lightweight vanilla-style Verlet spine chain.
-- **6 Cape Shapes (`CapeShape`)**: `Classic`, `Tattered`, `Pointed`, `Short`, `Royal` (`1.45×` drape length), and `Tassels` (animated hem fringe).
-- **4 Fabric Materials (`CapeMaterial`)**: `Cloth`, `Silk`, `Leather`, and `Chainmail` — each tuning weight, air catch, glide slide, bend stiffness, shear resistance, and flutter amplitude.
+### 1. Vanilla-Style Custom Capes (with Optional Cloth Physics)
+- **Vanilla Physics (Default)**:
+  - **Vanilla `10×16×1` Rigid Cape**: Faithful implementation of Minecraft / Horizon's `AvatarBob` (`moveCloak` cloak trail easing, teleport snap protection `> 10` blocks, walk bobbing flap, crouch tilt, swim rotation, fall-flying reduction) with smooth frame `partial` interpolation, exact `0.9375` avatar scaling, un-mirrored UVs, chestplate armor offset, and automatic Elytra suppression.
+  - **Optional Modes**: Switch anytime via the Wardrobe GUI or `/capes physics <vanilla|stick|cloth>` to **Classic Stick** (`16`-point spine) or **Cloth `11×17`** (187-vertex Verlet fabric mesh).
+- **6 Cape Shapes (`CapeShape`)**: `Classic`, `Tattered`, `Pointed`, `Short`, `Royal` (`1.45×` drape length), and `Tassels` (hem fringe).
+- **4 Fabric Materials (`CapeMaterial`)**: `Cloth`, `Silk`, `Leather`, and `Chainmail` — tuning dynamic physics modes (`Stick` / `Cloth`).
 - **Environmental & Visual FX**:
   - **Emissive Glow (`_glow`)**: Automatic high-luminance glow extraction or dedicated `<cape>_glow.png` fullbright pass.
   - **Enchanted Glint**: Animated diagonal violet-lavender shimmer pass over active cape quads.
@@ -66,6 +66,7 @@ Optional companion filenames alongside `<name>.png` / `<name>.gif`:
 - `/capes` — Open the Wardrobe GUI
 - `/capes list` — List available capes
 - `/capes equip <id>` — Equip a cape
+- `/capes physics <vanilla|stick|cloth>` — Switch cape physics mode (`vanilla` is default)
 - `/capes shape <classic|tattered|pointed|short|royal|tassels>` — Switch cape silhouette
 - `/capes material <cloth|silk|leather|chainmail>` — Switch fabric physics material
 - `/capes player <player> <cape_id|clear>` — Assign a local cape override to another player
