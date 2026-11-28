@@ -6,7 +6,6 @@ use mod_api::Zoom;
 #[derive(Clone, Debug)]
 pub struct ZoomState {
     pub holding_key: bool,
-    pub toggled: bool,
     pub target_factor: f32,
     pub current_factor: f32,
     last_ms: u64,
@@ -16,7 +15,6 @@ impl Default for ZoomState {
     fn default() -> Self {
         Self {
             holding_key: false,
-            toggled: false,
             target_factor: 4.0,
             current_factor: 1.0,
             last_ms: 0,
@@ -26,7 +24,7 @@ impl Default for ZoomState {
 
 impl ZoomState {
     pub fn is_active(&self) -> bool {
-        self.holding_key || self.toggled
+        self.holding_key
     }
 
     pub fn set_holding(&mut self, held: bool, cfg: &ZoomConfig) {
@@ -35,15 +33,6 @@ impl ZoomState {
         }
         self.holding_key = held;
         if !self.is_active() {
-            self.target_factor = 1.0;
-        }
-    }
-
-    pub fn toggle(&mut self, cfg: &ZoomConfig) {
-        self.toggled = !self.toggled;
-        if self.toggled {
-            self.target_factor = cfg.default_factor.clamp(1.5, 50.0);
-        } else if !self.holding_key {
             self.target_factor = 1.0;
         }
     }

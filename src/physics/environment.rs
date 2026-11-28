@@ -1,7 +1,7 @@
 //! Reactive cape environment: weather wind, wetness/beads, Nether/fire FX, rustle sounds, and 9 particle planners.
 
 use crate::config::ParticleEffectKind;
-use crate::physics::math::{clamp_f32, deg_to_rad, smooth_noise};
+use crate::physics::math::{deg_to_rad, smooth_noise};
 use mod_api::{ClientHost, ParticleKey, ParticleOptions, SoundPlay, SoundSource};
 
 #[derive(Clone, Debug)]

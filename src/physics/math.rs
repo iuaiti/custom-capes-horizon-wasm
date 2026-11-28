@@ -58,15 +58,6 @@ impl Vec3 {
     }
 
     #[inline]
-    pub fn cross(self, o: Self) -> Self {
-        Self::new(
-            self.y * o.z - self.z * o.y,
-            self.z * o.x - self.x * o.z,
-            self.x * o.y - self.y * o.x,
-        )
-    }
-
-    #[inline]
     pub fn len_sq(self) -> f32 {
         self.dot(self)
     }
@@ -74,15 +65,6 @@ impl Vec3 {
     #[inline]
     pub fn len(self) -> f32 {
         self.len_sq().sqrt()
-    }
-
-    #[inline]
-    pub fn lerp(self, to: Self, t: f32) -> Self {
-        Self::new(
-            self.x + (to.x - self.x) * t,
-            self.y + (to.y - self.y) * t,
-            self.z + (to.z - self.z) * t,
-        )
     }
 
     #[inline]

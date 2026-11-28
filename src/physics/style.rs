@@ -14,15 +14,6 @@ pub enum CapeShape {
 }
 
 impl CapeShape {
-    pub const ALL: [Self; 6] = [
-        Self::Classic,
-        Self::Tattered,
-        Self::Pointed,
-        Self::Short,
-        Self::Royal,
-        Self::Tassels,
-    ];
-
     pub fn from_index(idx: usize) -> Self {
         match idx {
             1 => Self::Tattered,
@@ -43,17 +34,6 @@ impl CapeShape {
             "royal" => Some(Self::Royal),
             "tassels" => Some(Self::Tassels),
             _ => None,
-        }
-    }
-
-    pub fn id(self) -> &'static str {
-        match self {
-            Self::Classic => "classic",
-            Self::Tattered => "tattered",
-            Self::Pointed => "pointed",
-            Self::Short => "short",
-            Self::Royal => "royal",
-            Self::Tassels => "tassels",
         }
     }
 
@@ -156,8 +136,6 @@ pub enum CapeMaterial {
 }
 
 impl CapeMaterial {
-    pub const ALL: [Self; 4] = [Self::Cloth, Self::Silk, Self::Leather, Self::Chainmail];
-
     pub fn from_index(idx: usize) -> Self {
         match idx {
             1 => Self::Silk,
@@ -174,15 +152,6 @@ impl CapeMaterial {
             "leather" => Some(Self::Leather),
             "chainmail" => Some(Self::Chainmail),
             _ => None,
-        }
-    }
-
-    pub fn id(self) -> &'static str {
-        match self {
-            Self::Cloth => "cloth",
-            Self::Silk => "silk",
-            Self::Leather => "leather",
-            Self::Chainmail => "chainmail",
         }
     }
 

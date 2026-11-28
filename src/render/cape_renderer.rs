@@ -6,7 +6,7 @@ use crate::physics::cloth::{CapeCloth, CapeTrail, StickSimulation};
 use crate::physics::environment::CapeEnvironment;
 use crate::physics::math::{Vec3, deg_to_rad};
 use crate::physics::style::{
-    CapeShape, cape_uv_back, cape_uv_edge_bottom, cape_uv_edge_left, cape_uv_edge_right,
+    cape_uv_back, cape_uv_edge_bottom, cape_uv_edge_left, cape_uv_edge_right,
     cape_uv_edge_top, cape_uv_front,
 };
 use mod_api::{BlockEntityDrawContext, HumanoidPart, PosedParts, WorldDepth, WorldDrawContext, WorldQuad};
@@ -90,6 +90,7 @@ pub fn render_player_cape(
     entity_seed: u32,
     gliding: bool,
     wearing_elytra: bool,
+    wearing_chestplate: bool,
     body_yaw_deg: f32,
     world_pos: [f64; 3],
     trail: &mut CapeTrail,
@@ -127,6 +128,19 @@ pub fn render_player_cape(
         {
             draw.scale([body.pose.x_scale, body.pose.y_scale, body.pose.z_scale]);
         }
+    }
+
+    if wearing_chestplate {
+        // Offset backward/down in body ModelPart space matching vanilla CapeLayer / Horizon perspective.rs
+        draw.translate([0.0, 0.053125, 0.06875]);
+    }
+
+    if wearing_elytra {
+        if cfg.elytra_cape_wings {
+            render_elytra_wings(draw, binding, 0xFF_FFFF, gliding, cloth.avg_speed);
+        }
+        draw.pop();
+        return;
     }
 
     // Build 11 x 17 vertex lattice in ModelPart blocks.
@@ -295,11 +309,6 @@ pub fn render_player_cape(
             render_mesh(draw, glow_tex, 0xFF_FFFF);
             draw.set_light(orig_light);
         }
-    }
-
-    // Optional cape-textured Elytra wing overlays when wearing an Elytra (`x=22..35, y=0..21` region on sheet)
-    if wearing_elytra && cfg.elytra_cape_wings {
-        render_elytra_wings(draw, binding, cape_tint, gliding, cloth.avg_speed);
     }
 
     // Subtle water bead droplets (`CapeFxRenderer`)

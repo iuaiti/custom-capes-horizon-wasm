@@ -422,8 +422,10 @@ impl WardrobeScreenState {
 
         let filter_name = FILTER_NAMES.get(cfg.photo_mode.filter as usize).copied().unwrap_or("None");
         self.draw_toggle_row(draw, mouse, [x0, by + 136.0, half, 18.0], "Photo Mode", if photo.active { "ACTIVE" } else { "OFF" }, GuiAction::TogglePhotoMode);
-        self.draw_toggle_row(draw, mouse, [x1, by + 136.0, half, 18.0], "Photo Filter / Grid", &format!("{} ({})", filter_name, if cfg.photo_mode.grid_rule_of_thirds { "Grid" } else { "NoGrid" }), GuiAction::CyclePhotoFilter);
-        self.draw_toggle_row(draw, mouse, [x0, by + 158.0, half, 18.0], "Waypoints + Beams", &format!("{}/{}", onoff(cfg.waypoints.enabled), onoff(cfg.waypoints.show_beams)), GuiAction::ToggleWaypoints);
+        self.draw_toggle_row(draw, mouse, [x1, by + 136.0, half * 0.64, 18.0], "Filter", filter_name, GuiAction::CyclePhotoFilter);
+        self.draw_toggle_row(draw, mouse, [x1 + half * 0.66, by + 136.0, half * 0.34, 18.0], "Grid", onoff(cfg.photo_mode.grid_rule_of_thirds), GuiAction::TogglePhotoGrid);
+        self.draw_toggle_row(draw, mouse, [x0, by + 158.0, half * 0.58, 18.0], "Waypoints", onoff(cfg.waypoints.enabled), GuiAction::ToggleWaypoints);
+        self.draw_toggle_row(draw, mouse, [x0 + half * 0.60, by + 158.0, half * 0.40, 18.0], "Beams", onoff(cfg.waypoints.show_beams), GuiAction::ToggleBeams);
         self.draw_toggle_row(draw, mouse, [x1, by + 158.0, half, 18.0], "Compass HUD", onoff(cfg.waypoints.show_compass), GuiAction::ToggleCompass);
     }
 
@@ -572,7 +574,6 @@ impl WardrobeScreenState {
                 GuiAction::StepCrosshairGap(d) => { cfg.crosshair.gap = (cfg.crosshair.gap as i8 + d).clamp(0, 8) as u8; self.save_requested = true; }
                 GuiAction::ToggleWaypoints => {
                     cfg.waypoints.enabled = !cfg.waypoints.enabled;
-                    cfg.waypoints.show_beams = cfg.waypoints.enabled;
                     self.save_requested = true;
                 }
                 GuiAction::ToggleBeams => { cfg.waypoints.show_beams = !cfg.waypoints.show_beams; self.save_requested = true; }

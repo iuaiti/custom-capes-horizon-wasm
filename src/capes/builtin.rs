@@ -39,10 +39,6 @@ pub const BUILTIN_CAPES: &[BuiltinCape] = &[
     },
 ];
 
-pub fn is_builtin(id: &str) -> bool {
-    BUILTIN_CAPES.iter().any(|c| c.id == id)
-}
-
 #[inline]
 fn set_px(buf: &mut [u8], w: usize, x: usize, y: usize, rgba: [u8; 4]) {
     if x < w && y * w + x < buf.len() / 4 {

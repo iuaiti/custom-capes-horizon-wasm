@@ -40,13 +40,6 @@ pub enum CapePixels {
 }
 
 impl CapePixels {
-    pub fn dimensions(&self) -> (u32, u32) {
-        match self {
-            Self::Still(img) => (img.width, img.height),
-            Self::Animated(anim) => (anim.width, anim.height),
-        }
-    }
-
     pub fn frame_at(&self, time_ms: u64) -> (&[u8], u32, u32) {
         match self {
             Self::Still(img) => (&img.rgba, img.width, img.height),

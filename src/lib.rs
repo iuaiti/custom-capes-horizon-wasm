@@ -512,6 +512,7 @@ impl Hooks for CustomCapesMod {
                 on_fire,
                 gliding,
                 wearing_elytra,
+                wearing_chestplate,
             ) = if let Some(ent) = host.entity(eid) {
                 let wp = ent.position(host).unwrap_or([0.0, 64.0, 0.0]);
                 let v = ent.velocity(host).unwrap_or([0.0; 3]);
@@ -532,19 +533,26 @@ impl Hooks for CustomCapesMod {
                 } else {
                     false
                 };
-                let (gl, el) = host
+                let (gl, el, chest) = host
                     .living(ent)
                     .map(|l| {
                         let is_gl = l.is_gliding(host).unwrap_or(false);
-                        let has_el = l
+                        let (has_el, has_chest) = l
                             .equipment(host, EquipmentSlot::Chest)
-                            .is_some_and(|stk| stk.item().id(host).contains("elytra"));
-                        (is_gl, has_el)
+                            .filter(|stk| stk.count() > 0)
+                            .map(|stk| {
+                                let id = stk.item().id(host);
+                                let is_el = id.contains("elytra");
+                                let is_chest = id != "minecraft:air" && !is_el;
+                                (is_el, is_chest)
+                            })
+                            .unwrap_or((false, false));
+                        (is_gl, has_el, has_chest)
                     })
-                    .unwrap_or((false, false));
-                (wp, [v[0] as f32, v[1] as f32, v[2] as f32], cr, sp, rd, iw, uw, of, gl, el)
+                    .unwrap_or((false, false, false));
+                (wp, [v[0] as f32, v[1] as f32, v[2] as f32], cr, sp, rd, iw, uw, of, gl, el, chest)
             } else {
-                ([0.0; 3], [0.0; 3], false, false, false, false, false, false, false, false)
+                ([0.0; 3], [0.0; 3], false, false, false, false, false, false, false, false, false)
             };
 
             let shape = st.config.cape_shape();
@@ -609,6 +617,7 @@ impl Hooks for CustomCapesMod {
                 eid,
                 gliding,
                 wearing_elytra,
+                wearing_chestplate,
                 event.player.body_yaw,
                 world_pos,
                 &mut sim.trail,

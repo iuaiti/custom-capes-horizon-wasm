@@ -236,6 +236,11 @@ impl CapeCloth {
             _ => lerp_f32(0.955, 0.88, 1.0 - mat.slide.min(0.99)),
         };
 
+        let sprint_boost = if env.sprinting { 1.32 } else { 1.0 };
+        let head_sway = clamp_f32(env.head_yaw_rel_deg / 90.0, -1.0, 1.0);
+        let horiz_speed = (env.velocity[0] * env.velocity[0] + env.velocity[2] * env.velocity[2]).sqrt();
+        let vert_vel = clamp_f32(env.velocity[1], -1.5, 1.5);
+
         let mut speed_sum = 0.0f32;
         for row in 0..CLOTH_ROWS {
             let row_frac = row as f32 / (CLOTH_ROWS - 1) as f32;
@@ -251,17 +256,20 @@ impl CapeCloth {
 
                 let cur = self.cur[i];
                 let mut vel = cur.sub(self.prev[i]).scale(damping);
-                // Inertial drag from player displacement relative to world.
+                // Inertial drag from player displacement & velocity relative to world.
                 vel.x -= local_right * 0.55 * row_frac * motion;
-                vel.y += dy_w * 0.35 * row_frac * motion;
-                vel.z += local_fwd * 0.62 * mat.catch_air * row_frac * motion;
+                vel.y += (dy_w * 0.35 - vert_vel * 0.45) * row_frac * motion;
+                vel.z += local_fwd * 0.62 * mat.catch_air * sprint_boost * row_frac * motion;
 
                 let flutter_seed = ((col * 31 + row * 17) as u32) ^ 0xA511_E9B3;
                 let n1 = smooth_noise(flutter_seed, self.phase * 5.2 + row_frac * 2.5) - 0.5;
                 let n2 = smooth_noise(flutter_seed ^ 0x5555, self.phase * 3.8 + col as f32 * 0.4) - 0.5;
 
-                let flutter_amp = mat.flutter * motion * (0.4 + env.music_pulse * 0.8 + (local_fwd.abs() + wind_fwd.abs()) * 0.35);
-                let ax = wind_right * mat.catch_air + n1 * flutter_amp * 28.0;
+                let flutter_amp = mat.flutter
+                    * motion
+                    * (0.4 + env.music_pulse * 0.8 + (local_fwd.abs() + wind_fwd.abs() + horiz_speed * 6.0) * 0.35)
+                    * sprint_boost;
+                let ax = wind_right * mat.catch_air + head_sway * 4.0 * row_frac * motion + n1 * flutter_amp * 28.0;
                 let ay = gravity - env.nether_heat * 18.0 * row_frac + (if env.medium == Medium::Swimming { -6.0 } else { 0.0 });
                 let az = wind_fwd * mat.catch_air + n2 * flutter_amp * 36.0 + if env.gliding { 42.0 * row_frac } else { 0.0 };
 
