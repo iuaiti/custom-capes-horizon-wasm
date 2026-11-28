@@ -128,13 +128,23 @@ impl VanillaCapeState {
         }
 
         // `ClientAvatarState.moveCloak`: ease a quarter toward current position, or snap if > 10 blocks.
-        for i in 0..3 {
-            let d = pos[i] - self.cloak[i];
-            if !d.is_finite() || d.abs() > 10.0 {
-                self.cloak[i] = pos[i];
-                self.cloak_o[i] = pos[i];
-            } else {
-                self.cloak[i] += d * 0.25;
+        let teleported = (0..3).any(|i| {
+            let dp = pos[i] - prev_pos[i];
+            !dp.is_finite() || dp.abs() > 10.0
+        });
+        if teleported {
+            self.pos_o = pos;
+            self.cloak = pos;
+            self.cloak_o = pos;
+        } else {
+            for i in 0..3 {
+                let d = pos[i] - self.cloak[i];
+                if !d.is_finite() || d.abs() > 10.0 {
+                    self.cloak[i] = pos[i];
+                    self.cloak_o[i] = pos[i];
+                } else {
+                    self.cloak[i] += d * 0.25;
+                }
             }
         }
 
