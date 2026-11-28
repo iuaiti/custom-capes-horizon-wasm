@@ -1,16 +1,22 @@
-//! Local PNG/GIF cape decoder, state variant scanner, glow extractor, and 4 MiB dynamic texture LRU cache.
+//! Local PNG/GIF cape decoder, state variant scanner, built-in runtime sprites, and `mod_image` composite atlas.
 
 use super::builtin::{BUILTIN_CAPES, generate_builtin_cape};
 use super::{CapeDefinition, CapeOrigin, CapeState};
-use mod_api::{ClientHost, ConfigEntryKind, ConfigFiles, ConfigPath, Identifier};
+use mod_api::{ClientHost, ConfigEntryKind, ConfigFiles, ConfigPath, Identifier, RuntimeSprite, TextureAtlas};
 use png::Transformations;
 use std::collections::{BTreeMap, HashMap};
 use std::io::Cursor;
 
-/// Max side length per uploaded cape texture so multiple animated/player capes stay safely under Horizon's 4 MiB cap.
-pub const MAX_CAPE_WIDTH: u32 = 512;
-pub const MAX_CAPE_HEIGHT: u32 = 256;
-pub const MAX_TEXTURE_BUDGET_BYTES: u64 = 3_200_000;
+/// Max side length per decoded/uploaded local cape texture so it fits cleanly inside the composite `mod_image` quadrant.
+pub const MAX_CAPE_WIDTH: u32 = 256;
+pub const MAX_CAPE_HEIGHT: u32 = 128;
+
+/// Horizon's built-in dynamic atlas slot (`1024x1024`) patched via `ClientHost::mod_image`.
+pub const MOD_IMAGE_SPRITE: &str = "horizon/modimage";
+pub const MOD_IMAGE_SIZE: u32 = 1024;
+/// Composite canvas size uploaded to `MOD_IMAGE_SPRITE` (top row: 256x128 active + 256x128 glow; bottom: 16x 64x32 slots).
+pub const MOD_CANVAS_W: u32 = 512;
+pub const MOD_CANVAS_H: u32 = 256;
 
 #[derive(Clone, Debug)]
 pub struct DecodedImage {
@@ -113,9 +119,56 @@ pub fn downscale_rgba(width: u32, height: u32, rgba: Vec<u8>, max_w: u32, max_h:
     DecodedImage { width: nw, height: nh, rgba: out }
 }
 
-/// Generates a 64x32 thumbnail from any cape frame to fit wardrobe grid with ~8 KiB cost.
-pub fn make_thumbnail(rgba: &[u8], width: u32, height: u32) -> DecodedImage {
-    downscale_rgba(width, height, rgba.to_vec(), 64, 32)
+/// Encodes an RGBA8 image into uncompressed/deflated PNG bytes for `RuntimeSprite`.
+pub fn encode_png_rgba(width: u32, height: u32, rgba: &[u8]) -> Option<Vec<u8>> {
+    if width == 0 || height == 0 || rgba.len() != (width * height * 4) as usize {
+        return None;
+    }
+    let mut out = Vec::new();
+    let mut encoder = png::Encoder::new(&mut out, width, height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().ok()?;
+    writer.write_image_data(rgba).ok()?;
+    drop(writer);
+    Some(out)
+}
+
+pub fn builtin_sprite_name(id: &str) -> String {
+    format!("{}:gui/cape_{id}", crate::config::MOD_ID)
+}
+
+pub fn builtin_glow_sprite_name(id: &str) -> String {
+    format!("{}:gui/cape_{id}_glow", crate::config::MOD_ID)
+}
+
+/// Builds static GUI-atlas `RuntimeSprite` entries for all clean-room built-in capes and glow masks.
+pub fn builtin_runtime_sprites() -> Vec<RuntimeSprite> {
+    let mut sprites = Vec::with_capacity(BUILTIN_CAPES.len() * 2);
+    for b in BUILTIN_CAPES {
+        let (rgba, glow_rgba) = generate_builtin_cape(b.id);
+        if let (Ok(id), Some(png)) = (
+            Identifier::parse(&builtin_sprite_name(b.id)),
+            encode_png_rgba(64, 32, &rgba),
+        ) {
+            sprites.push(RuntimeSprite {
+                atlas: TextureAtlas::Gui,
+                id,
+                png,
+            });
+        }
+        if let (Ok(id), Some(png)) = (
+            Identifier::parse(&builtin_glow_sprite_name(b.id)),
+            encode_png_rgba(64, 32, &glow_rgba),
+        ) {
+            sprites.push(RuntimeSprite {
+                atlas: TextureAtlas::Gui,
+                id,
+                png,
+            });
+        }
+    }
+    sprites
 }
 
 /// Extracts emissive glow mask pixels (`a > 127 && r + g + b > 384`, matching `CapeGlow.java`).
@@ -472,140 +525,196 @@ pub fn scan_capes(files: &dyn ConfigFiles) -> BTreeMap<String, CapeDefinition> {
     map
 }
 
-#[derive(Clone, Debug)]
-struct UploadedSlot {
-    id: Identifier,
-    sprite_name: String,
-    width: u32,
-    height: u32,
-    bytes: u64,
-    last_used_tick: u64,
-    last_frame_idx: usize,
-    cape_key: String,
+/// Maps a cape's standard 0..16 UVs and 2D GUI rects onto either a standalone runtime sprite or a region of `horizon/modimage`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CapeTextureBinding {
+    pub sprite: String,
+    /// `[u_off, v_off, u_span, v_span]` in 0..16 `BlockEntityDrawContext::quad` units.
+    pub uv_region: [f32; 4],
+    /// `[px_x, px_y, px_w, px_h]` inside `sprite` for `DrawContext::sprite`.
+    pub px_rect: [f32; 4],
 }
 
-/// Manages Horizon dynamic textures (`<= 4 MiB` total per mod) with LRU eviction.
+impl CapeTextureBinding {
+    pub fn full(sprite: impl Into<String>, w: u32, h: u32) -> Self {
+        Self {
+            sprite: sprite.into(),
+            uv_region: [0.0, 0.0, 16.0, 16.0],
+            px_rect: [0.0, 0.0, w as f32, h as f32],
+        }
+    }
+
+    pub fn mod_image_region(ox: u32, oy: u32, w: u32, h: u32) -> Self {
+        // `horizon/modimage` occupies a full 1024x1024 slot in `gui.atlas.sprites`, so BlockEntityDrawContext::quad
+        // maps 0..16 across 1024x1024 even when a smaller canvas prefix is patched via `host.mod_image`.
+        let inv = 16.0 / (MOD_IMAGE_SIZE as f32);
+        Self {
+            sprite: MOD_IMAGE_SPRITE.to_owned(),
+            uv_region: [
+                (ox as f32) * inv,
+                (oy as f32) * inv,
+                (w as f32) * inv,
+                (h as f32) * inv,
+            ],
+            px_rect: [ox as f32, oy as f32, w as f32, h as f32],
+        }
+    }
+
+    /// Maps standard `[u0, v0, u1, v1]` in 0..16 sprite units onto this binding's sub-region.
+    #[inline]
+    pub fn map_uv(&self, cape_uv: [f32; 4]) -> [f32; 4] {
+        let [u_off, v_off, u_span, v_span] = self.uv_region;
+        [
+            u_off + (cape_uv[0] / 16.0) * u_span,
+            v_off + (cape_uv[1] / 16.0) * v_span,
+            u_off + (cape_uv[2] / 16.0) * u_span,
+            v_off + (cape_uv[3] / 16.0) * v_span,
+        ]
+    }
+
+    /// Front cape panel `(x=1..11, y=1..17 on a 64x32 sheet)` in sprite pixels for 2D `DrawContext::sprite`.
+    pub fn front_face_px_rect(&self) -> [f32; 4] {
+        let [px, py, pw, ph] = self.px_rect;
+        [
+            px + 1.0 * (pw / 64.0),
+            py + 1.0 * (ph / 32.0),
+            10.0 * (pw / 64.0),
+            16.0 * (ph / 32.0),
+        ]
+    }
+}
+
+/// Manages hybrid cape textures: static built-in `RuntimeSprite`s + composite `MOD_IMAGE_SPRITE` regions for local PNG/GIFs.
 #[derive(Debug, Default)]
 pub struct DynamicCapeTextures {
-    slots: HashMap<String, UploadedSlot>,
-    total_bytes: u64,
+    canvas: Vec<u8>,
+    dirty: bool,
+    bindings: HashMap<String, (String, CapeTextureBinding)>,
+    player_slots: HashMap<String, usize>,
 }
 
 impl DynamicCapeTextures {
-    pub fn sprite_for(&self, slot_key: &str) -> Option<&str> {
-        self.slots.get(slot_key).map(|s| s.sprite_name.as_str())
+    pub fn binding_for(&self, slot_key: &str) -> Option<&CapeTextureBinding> {
+        self.bindings.get(slot_key).map(|(_, b)| b)
     }
 
-    pub fn ensure_still(
-        &mut self,
-        host: &mut dyn ClientHost,
-        slot_key: &str,
-        path_suffix: &str,
-        width: u32,
-        height: u32,
-        rgba: &[u8],
-        tick: u64,
-        cape_key: &str,
-    ) -> Option<String> {
-        self.ensure_frame(host, slot_key, path_suffix, width, height, rgba, 0, tick, cape_key)
+    pub fn bind_static(&mut self, slot_key: &str, cache_tag: &str, sprite: String, w: u32, h: u32) {
+        if self.bindings.get(slot_key).is_some_and(|(tag, _)| tag == cache_tag) {
+            return;
+        }
+        let binding = CapeTextureBinding::full(sprite, w, h);
+        self.bindings.insert(slot_key.to_owned(), (cache_tag.to_owned(), binding));
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn ensure_frame(
+    pub fn bind_dynamic_region(
         &mut self,
-        host: &mut dyn ClientHost,
         slot_key: &str,
-        path_suffix: &str,
+        cache_tag: &str,
+        ox: u32,
+        oy: u32,
+        max_w: u32,
+        max_h: u32,
         width: u32,
         height: u32,
         rgba: &[u8],
-        frame_idx: usize,
-        tick: u64,
-        cape_key: &str,
-    ) -> Option<String> {
+    ) {
         if width == 0 || height == 0 || rgba.len() != (width * height * 4) as usize {
-            return None;
+            return;
         }
-        let needed_bytes = u64::from(width) * u64::from(height) * 4;
-
-        if let Some(existing) = self.slots.get_mut(slot_key) {
-            existing.last_used_tick = tick;
-            if existing.cape_key == cape_key
-                && existing.width == width
-                && existing.height == height
-                && existing.last_frame_idx == frame_idx
-            {
-                return Some(existing.sprite_name.clone());
-            }
-            if existing.width == width && existing.height == height {
-                let id = existing.id.clone();
-                if host.update_dynamic_texture(&id, width, height, rgba).is_ok() {
-                    existing.cape_key = cape_key.to_owned();
-                    existing.last_frame_idx = frame_idx;
-                    return Some(existing.sprite_name.clone());
-                }
-            }
-            // Recreate if dimensions changed.
-            let old = self.slots.remove(slot_key)?;
-            let _ = host.free_dynamic_texture(&old.id);
-            self.total_bytes = self.total_bytes.saturating_sub(old.bytes);
+        if self.bindings.get(slot_key).is_some_and(|(tag, _)| tag == cache_tag) {
+            return;
+        }
+        if ox + max_w > MOD_CANVAS_W || oy + max_h > MOD_CANVAS_H {
+            return;
         }
 
-        // Evict oldest unused slots if approaching Horizon's 4 MiB mod budget.
-        let need_evict = |host: &dyn ClientHost, self_used: u64| -> bool {
-            match host.dynamic_texture_budget() {
-                Ok(b) => b.images == 0 || b.bytes < needed_bytes,
-                Err(_) => self_used.saturating_add(needed_bytes) > MAX_TEXTURE_BUDGET_BYTES,
-            }
-        };
-        if need_evict(host, self.total_bytes) {
-            let mut candidates: Vec<(String, u64)> = self
-                .slots
-                .iter()
-                .filter(|(k, _)| *k != slot_key && !k.starts_with("active"))
-                .map(|(k, v)| (k.clone(), v.last_used_tick))
-                .collect();
-            candidates.sort_by_key(|(_, t)| *t);
-            for (evict_key, _) in candidates {
-                if !need_evict(host, self.total_bytes) {
-                    break;
-                }
-                if let Some(removed) = self.slots.remove(&evict_key) {
-                    let _ = host.free_dynamic_texture(&removed.id);
-                    self.total_bytes = self.total_bytes.saturating_sub(removed.bytes);
-                }
-            }
+        if self.canvas.is_empty() {
+            self.canvas = vec![0u8; (MOD_CANVAS_W * MOD_CANVAS_H * 4) as usize];
         }
 
-        let clean_path = format!("cape/{}", sanitize_id(path_suffix));
-        let id = Identifier::from_parts(crate::config::MOD_ID, &clean_path).ok()?;
-        let sprite_name = id.to_string();
-        if host.create_dynamic_texture(&id, width, height, rgba).is_ok() {
-            self.total_bytes = self.total_bytes.saturating_add(needed_bytes);
-            self.slots.insert(
-                slot_key.to_owned(),
-                UploadedSlot {
-                    id,
-                    sprite_name: sprite_name.clone(),
-                    width,
-                    height,
-                    bytes: needed_bytes,
-                    last_used_tick: tick,
-                    last_frame_idx: frame_idx,
-                    cape_key: cape_key.to_owned(),
-                },
-            );
-            Some(sprite_name)
+        // Clear target region before blitting potentially smaller frame.
+        for y in 0..max_h {
+            let row_start = (((oy + y) * MOD_CANVAS_W + ox) * 4) as usize;
+            let row_end = row_start + (max_w * 4) as usize;
+            self.canvas[row_start..row_end].fill(0);
+        }
+
+        let (blit_rgba, bw, bh): (std::borrow::Cow<'_, [u8]>, u32, u32) =
+            if width <= max_w && height <= max_h {
+                (std::borrow::Cow::Borrowed(rgba), width, height)
+            } else {
+                let scaled = downscale_rgba(width, height, rgba.to_vec(), max_w, max_h);
+                (std::borrow::Cow::Owned(scaled.rgba), scaled.width, scaled.height)
+            };
+
+        let copy_w = bw.min(max_w);
+        let copy_h = bh.min(max_h);
+        for y in 0..copy_h {
+            let src_start = (y * bw * 4) as usize;
+            let src_end = src_start + (copy_w * 4) as usize;
+            let dst_start = (((oy + y) * MOD_CANVAS_W + ox) * 4) as usize;
+            self.canvas[dst_start..dst_start + (copy_w * 4) as usize]
+                .copy_from_slice(&blit_rgba[src_start..src_end]);
+        }
+
+        self.dirty = true;
+        let binding = CapeTextureBinding::mod_image_region(ox, oy, copy_w, copy_h);
+        self.bindings.insert(slot_key.to_owned(), (cache_tag.to_owned(), binding));
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn bind_dynamic_player_slot(
+        &mut self,
+        player_lc: &str,
+        cache_tag: &str,
+        width: u32,
+        height: u32,
+        rgba: &[u8],
+    ) {
+        let next_idx = self.player_slots.len();
+        let slot_idx = if let Some(&idx) = self.player_slots.get(player_lc) {
+            idx
+        } else if next_idx < 16 {
+            self.player_slots.insert(player_lc.to_owned(), next_idx);
+            next_idx
         } else {
-            None
+            return;
+        };
+        let ox = ((slot_idx % 8) as u32) * 64;
+        let oy = 128 + ((slot_idx / 8) as u32) * 32;
+        self.bind_dynamic_region(
+            &format!("player_{player_lc}"),
+            cache_tag,
+            ox,
+            oy,
+            64,
+            32,
+            width,
+            height,
+            rgba,
+        );
+    }
+
+    pub fn clear_slot(&mut self, slot_key: &str) {
+        self.bindings.remove(slot_key);
+    }
+
+    pub fn flush(&mut self, host: &mut dyn ClientHost) {
+        if self.dirty && !self.canvas.is_empty() {
+            if host.mod_image(MOD_CANVAS_W, MOD_CANVAS_H, &self.canvas) {
+                self.dirty = false;
+            }
         }
     }
 
-    pub fn free_all(&mut self, host: &mut dyn ClientHost) {
-        for (_, slot) in self.slots.drain() {
-            let _ = host.free_dynamic_texture(&slot.id);
+    pub fn reset(&mut self) {
+        self.bindings.clear();
+        self.player_slots.clear();
+        if !self.canvas.is_empty() {
+            self.canvas.fill(0);
         }
-        self.total_bytes = 0;
+        self.dirty = false;
     }
 }
 
@@ -624,7 +733,6 @@ mod tests {
 
     #[test]
     fn glow_mask_threshold_matches_reference() {
-        // Bright pixel (200+200+200 = 600 > 384, alpha 255 > 127) & dark pixel (20,20,20)
         let img = vec![
             200, 200, 200, 255,
             20, 20, 20, 255,
@@ -632,5 +740,27 @@ mod tests {
         let mask = extract_glow_mask(2, 1, &img).expect("should find bright pixel");
         assert_eq!(&mask.rgba[0..4], &[200, 200, 200, 255]);
         assert_eq!(&mask.rgba[4..8], &[0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn png_encode_round_trips_through_decoder() {
+        let (rgba, _) = generate_builtin_cape("royal");
+        let encoded = encode_png_rgba(64, 32, &rgba).expect("encode png");
+        let decoded = decode_png(&encoded).expect("decode png");
+        assert_eq!((decoded.width, decoded.height), (64, 32));
+        assert_eq!(decoded.rgba, rgba);
+    }
+
+    #[test]
+    fn texture_binding_maps_uv_for_full_and_subregion() {
+        let full = CapeTextureBinding::full("custom_capes_hzn:gui/cape_royal", 64, 32);
+        assert_eq!(full.map_uv([2.0, 4.0, 10.0, 12.0]), [2.0, 4.0, 10.0, 12.0]);
+
+        let sub = CapeTextureBinding::mod_image_region(256, 128, 128, 64);
+        let mapped = sub.map_uv([0.0, 0.0, 16.0, 16.0]);
+        assert!((mapped[0] - 4.0).abs() < 1e-5);
+        assert!((mapped[1] - 2.0).abs() < 1e-5);
+        assert!((mapped[2] - 6.0).abs() < 1e-5);
+        assert!((mapped[3] - 3.0).abs() < 1e-5);
     }
 }

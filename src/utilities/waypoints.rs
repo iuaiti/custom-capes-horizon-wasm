@@ -3,8 +3,8 @@
 use crate::config::{WaypointsConfig, WAYPOINTS_FILE};
 use crate::physics::math::deg_to_rad;
 use mod_api::{
-    ClientHost, ConfigFiles, ConfigPath, DrawContext, WorldBeam, WorldDepth, WorldDrawContext,
-    WorldLine, WorldQuad, WorldText,
+    ClientHost, ConfigFiles, ConfigPath, DrawContext, WorldDepth, WorldDrawContext, WorldLine,
+    WorldQuad,
 };
 use serde::{Deserialize, Serialize};
 use std::f64::consts::PI;
@@ -186,15 +186,49 @@ impl WaypointStore {
             }
 
             let rgb = wp.rgb & 0x00FF_FFFF;
-            let beam_col = 0x5500_0000 | rgb;
+            let beam_col = 0x4400_0000 | rgb;
+            let core_col = 0x8800_0000 | rgb;
             let line_col = 0xEE00_0000 | rgb;
             let fill_col = 0x4400_0000 | rgb;
 
             if cfg.show_beams {
-                let bx = wx.floor();
+                let bx = wx;
                 let by = (wy.floor() - 4.0).max(-64.0);
-                let bz = wz.floor();
-                let _ = draw.beam(&WorldBeam::new([bx, by, bz], 256, beam_col, WorldDepth::Tested));
+                let top_y = (by + 192.0).min(320.0);
+                let bz = wz;
+                let outer_r = 0.18;
+                let core_r = 0.08;
+                // Crossed translucent WorldQuad beacon columns (WorldBeam is post-f1bb66f)
+                quads.push(WorldQuad::new(
+                    [
+                        [bx - outer_r, top_y, bz],
+                        [bx - outer_r, by, bz],
+                        [bx + outer_r, by, bz],
+                        [bx + outer_r, top_y, bz],
+                    ],
+                    beam_col,
+                    WorldDepth::Tested,
+                ));
+                quads.push(WorldQuad::new(
+                    [
+                        [bx, top_y, bz - outer_r],
+                        [bx, by, bz - outer_r],
+                        [bx, by, bz + outer_r],
+                        [bx, top_y, bz + outer_r],
+                    ],
+                    beam_col,
+                    WorldDepth::Tested,
+                ));
+                quads.push(WorldQuad::new(
+                    [
+                        [bx - core_r, top_y, bz - core_r],
+                        [bx - core_r, by, bz - core_r],
+                        [bx + core_r, by, bz + core_r],
+                        [bx + core_r, top_y, bz + core_r],
+                    ],
+                    core_col,
+                    WorldDepth::Tested,
+                ));
             }
 
             // Spinning wireframe diamond + horizontal ring at waypoint height + 1.2
@@ -215,13 +249,6 @@ impl WaypointStore {
                 lines.push(WorldLine::new(ring[k], next, line_col, 2.0, WorldDepth::ThroughWalls));
             }
             quads.push(WorldQuad::new(ring, fill_col, WorldDepth::ThroughWalls));
-
-            let label_scale = (dist as f32 * 0.015).clamp(1.0, 4.5);
-            let label = format!("{} ({:.0}m)", wp.name, dist);
-            let txt = WorldText::new([wx, cy + h + 0.55, wz], label, 0xFFFF_FFFF, WorldDepth::ThroughWalls)
-                .scale(label_scale)
-                .background();
-            let _ = draw.text(&txt);
         }
 
         if !lines.is_empty() {
@@ -286,64 +313,71 @@ impl WaypointStore {
             }
         }
 
-        // Off-screen / screen edge indicator arrows using host.project + view yaw fallback
-        if cfg.show_offscreen_arrows {
-            let cx = sw * 0.5;
-            let cy = sh * 0.5;
-            let yaw_rad = f64::from(deg_to_rad(cam.yaw));
-            let fwd_x = -yaw_rad.sin();
-            let fwd_z = yaw_rad.cos();
-            let right_x = -yaw_rad.cos();
-            let right_z = -yaw_rad.sin();
+        // Projected floating labels & off-screen edge indicator arrows using ClientHost::project NDC -> GUI pixels
+        let cx = sw * 0.5;
+        let cy = sh * 0.5;
+        let yaw_rad = f64::from(deg_to_rad(cam.yaw));
+        let fwd_x = -yaw_rad.sin();
+        let fwd_z = yaw_rad.cos();
+        let right_x = -yaw_rad.cos();
+        let right_z = -yaw_rad.sin();
 
-            for wp in &self.items {
-                if !wp.visible {
-                    continue;
-                }
-                let Some((wx, wy, wz, _)) = wp.display_coords_for(dim_id) else {
-                    continue;
-                };
-                let dx = wx - cam.position[0];
-                let dy = wy + 1.2 - cam.position[1];
-                let dz = wz - cam.position[2];
-                let dist = (dx * dx + dy * dy + dz * dz).sqrt();
-                if dist < 4.0 || dist > f64::from(cfg.max_distance) {
-                    continue;
-                }
-
-                let mut offscreen = true;
-                let mut sx = 0.0f32;
-                let mut sy = 0.0f32;
-                if let Some([px, py, pz]) = host.project([wx, wy + 1.25, wz]) {
-                    if (0.0..=1.0).contains(&pz) && px >= 16.0 && px <= sw - 16.0 && py >= 16.0 && py <= sh - 16.0 {
-                        offscreen = false;
-                    } else {
-                        sx = px;
-                        sy = py;
-                    }
-                }
-                if !offscreen {
-                    continue;
-                }
-
-                let dot_fwd = dx * fwd_x + dz * fwd_z;
-                let dot_right = dx * right_x + dz * right_z;
-                let (dir_x, dir_y) = if dot_fwd <= 0.0 || (sx == 0.0 && sy == 0.0) {
-                    (dot_right as f32, (-dy * 0.6) as f32)
-                } else {
-                    (sx - cx, sy - cy)
-                };
-                let len = (dir_x * dir_x + dir_y * dir_y).sqrt().max(1e-3);
-                let nx = dir_x / len;
-                let ny = dir_y / len;
-                let margin = 22.0;
-                let rx = (cx + nx * (cx - margin)).clamp(margin, sw - margin);
-                let ry = (cy + ny * (cy - margin)).clamp(margin, sh - margin);
-
-                let col = 0xEE00_0000 | (wp.rgb & 0x00FF_FFFF);
-                draw.fill([rx - 3.0, ry - 3.0, 6.0, 6.0], col);
-                draw.text(&format!("{} ({:.0}m)", wp.name, dist), [rx - 18.0, ry + 5.0], col, true);
+        for wp in &self.items {
+            if !wp.visible {
+                continue;
             }
+            let Some((wx, wy, wz, _)) = wp.display_coords_for(dim_id) else {
+                continue;
+            };
+            let dx = wx - cam.position[0];
+            let dy = wy + 1.2 - cam.position[1];
+            let dz = wz - cam.position[2];
+            let dist = (dx * dx + dy * dy + dz * dz).sqrt();
+            if dist > f64::from(cfg.max_distance) {
+                continue;
+            }
+
+            let rgb = wp.rgb & 0x00FF_FFFF;
+            let mut sx = 0.0f32;
+            let mut sy = 0.0f32;
+            let mut in_front = false;
+            if let Some([ndc_x, ndc_y, _ndc_z]) = host.project([wx, wy + 2.35, wz]) {
+                let px = (ndc_x + 1.0) * 0.5 * sw;
+                let py = (1.0 - ndc_y) * 0.5 * sh;
+                if px >= 14.0 && px <= sw - 14.0 && py >= 14.0 && py <= sh - 14.0 {
+                    let label = format!("{} ({:.0}m)", wp.name, dist);
+                    let lw = draw.text_width(&label) + 12.0;
+                    draw.fill([px - lw * 0.5, py - 11.0, lw, 12.0], 0x8800_0000);
+                    draw.fill([px - lw * 0.5 + 2.0, py - 8.0, 4.0, 6.0], 0xFF00_0000 | rgb);
+                    draw.text(&label, [px - lw * 0.5 + 9.0, py - 9.0], 0xFFFF_FFFF, true);
+                    continue;
+                }
+                sx = px;
+                sy = py;
+                in_front = true;
+            }
+
+            if !cfg.show_offscreen_arrows || dist < 4.0 {
+                continue;
+            }
+
+            let dot_fwd = dx * fwd_x + dz * fwd_z;
+            let dot_right = dx * right_x + dz * right_z;
+            let (dir_x, dir_y) = if !in_front || dot_fwd <= 0.0 {
+                (dot_right as f32, (-dy * 0.6) as f32)
+            } else {
+                (sx - cx, sy - cy)
+            };
+            let len = (dir_x * dir_x + dir_y * dir_y).sqrt().max(1e-3);
+            let nx = dir_x / len;
+            let ny = dir_y / len;
+            let margin = 22.0;
+            let rx = (cx + nx * (cx - margin)).clamp(margin, sw - margin);
+            let ry = (cy + ny * (cy - margin)).clamp(margin, sh - margin);
+
+            let col = 0xEE00_0000 | rgb;
+            draw.fill([rx - 3.0, ry - 3.0, 6.0, 6.0], col);
+            draw.text(&format!("{} ({:.0}m)", wp.name, dist), [rx - 18.0, ry + 5.0], col, true);
         }
     }
 }

@@ -1,13 +1,14 @@
 //! 3D cape mesh builder & renderer using Horizon's `BlockEntityDrawContext` and `WorldDrawContext`.
 
+use crate::capes::loader::CapeTextureBinding;
 use crate::config::ModConfig;
 use crate::physics::cloth::{CapeCloth, CapeTrail, StickSimulation};
+use crate::physics::environment::CapeEnvironment;
 use crate::physics::math::{Vec3, deg_to_rad};
 use crate::physics::style::{
     CapeShape, cape_uv_back, cape_uv_edge_bottom, cape_uv_edge_left, cape_uv_edge_right,
     cape_uv_edge_top, cape_uv_front,
 };
-use crate::physics::environment::CapeEnvironment;
 use mod_api::{BlockEntityDrawContext, HumanoidPart, PosedParts, WorldDepth, WorldDrawContext, WorldQuad};
 
 const PX: f32 = 1.0 / 16.0;
@@ -15,7 +16,7 @@ const FULLBRIGHT: u32 = 0x00F0_00F0;
 
 fn quad_front_and_back(
     draw: &mut dyn BlockEntityDrawContext,
-    sprite: &str,
+    tex: &CapeTextureBinding,
     p00: Vec3,
     p10: Vec3,
     p11: Vec3,
@@ -26,27 +27,27 @@ fn quad_front_and_back(
 ) {
     // Outward back-of-cape face (+Z facing viewer behind player)
     let _ = draw.quad(
-        sprite,
+        &tex.sprite,
         [
             [p00.x, p00.y, p00.z],
             [p01.x, p01.y, p01.z],
             [p11.x, p11.y, p11.z],
             [p10.x, p10.y, p10.z],
         ],
-        uv_back,
+        tex.map_uv(uv_back),
         tint,
     );
     // Inner face (-Z facing player torso)
     let z_off = -0.55 * PX;
     let _ = draw.quad(
-        sprite,
+        &tex.sprite,
         [
             [p10.x, p10.y, p10.z + z_off],
             [p11.x, p11.y, p11.z + z_off],
             [p01.x, p01.y, p01.z + z_off],
             [p00.x, p00.y, p00.z + z_off],
         ],
-        uv_front,
+        tex.map_uv(uv_front),
         tint,
     );
 }
@@ -80,8 +81,8 @@ fn sample_grid_point(
 pub fn render_player_cape(
     draw: &mut dyn BlockEntityDrawContext,
     parts: Option<&PosedParts>,
-    sprite: &str,
-    glow_sprite: Option<&str>,
+    binding: &CapeTextureBinding,
+    glow_binding: Option<&CapeTextureBinding>,
     cloth: &CapeCloth,
     stick: &StickSimulation,
     env: &CapeEnvironment,
@@ -141,7 +142,7 @@ pub fn render_player_cape(
     let tint_ch = (wet_mul * 255.0).round().clamp(140.0, 255.0) as u32;
     let cape_tint = (tint_ch << 16) | (tint_ch << 8) | tint_ch;
 
-    let render_mesh = |draw: &mut dyn BlockEntityDrawContext, tex: &str, tint: u32| {
+    let render_mesh = |draw: &mut dyn BlockEntityDrawContext, tex: &CapeTextureBinding, tint: u32| {
         let th = -0.55 * PX;
         for r in 0..rows {
             for c in 0..10 {
@@ -168,53 +169,53 @@ pub fn render_player_cape(
                 // Side / top / bottom thickness edges where adjacent cells are empty
                 if c == 0 || !shape.solid(c - 1, r, cfg.wear_tear, entity_seed) {
                     let _ = draw.quad(
-                        tex,
+                        &tex.sprite,
                         [
                             [p00.x, p00.y, p00.z + th],
                             [p01.x, p01.y, p01.z + th],
                             [p01.x, p01.y, p01.z],
                             [p00.x, p00.y, p00.z],
                         ],
-                        cape_uv_edge_left(r),
+                        tex.map_uv(cape_uv_edge_left(r)),
                         tint,
                     );
                 }
                 if c == 9 || !shape.solid(c + 1, r, cfg.wear_tear, entity_seed) {
                     let _ = draw.quad(
-                        tex,
+                        &tex.sprite,
                         [
                             [p10.x, p10.y, p10.z],
                             [p11.x, p11.y, p11.z],
                             [p11.x, p11.y, p11.z + th],
                             [p10.x, p10.y, p10.z + th],
                         ],
-                        cape_uv_edge_right(r),
+                        tex.map_uv(cape_uv_edge_right(r)),
                         tint,
                     );
                 }
                 if r == 0 || !shape.solid(c, r - 1, cfg.wear_tear, entity_seed) {
                     let _ = draw.quad(
-                        tex,
+                        &tex.sprite,
                         [
                             [p00.x, p00.y, p00.z + th],
                             [p00.x, p00.y, p00.z],
                             [p10.x, p10.y, p10.z],
                             [p10.x, p10.y, p10.z + th],
                         ],
-                        cape_uv_edge_top(c),
+                        tex.map_uv(cape_uv_edge_top(c)),
                         tint,
                     );
                 }
                 if r + 1 == rows || !shape.solid(c, r + 1, cfg.wear_tear, entity_seed) {
                     let _ = draw.quad(
-                        tex,
+                        &tex.sprite,
                         [
                             [p01.x, p01.y, p01.z],
                             [p01.x, p01.y, p01.z + th],
                             [p11.x, p11.y, p11.z + th],
                             [p11.x, p11.y, p11.z],
                         ],
-                        cape_uv_edge_bottom(c),
+                        tex.map_uv(cape_uv_edge_bottom(c)),
                         tint,
                     );
                 }
@@ -238,17 +239,58 @@ pub fn render_player_cape(
         }
     };
 
+    render_mesh(draw, binding, cape_tint);
+
+    // Clean-room animated enchanted glint shimmer overlay (BlockEntityDrawContext::set_glint is absent at Horizon f1bb66f)
     if cfg.enchanted_glint {
-        draw.set_glint(true);
-    }
-    render_mesh(draw, sprite, cape_tint);
-    if cfg.enchanted_glint {
-        draw.set_glint(false);
+        draw.set_light(FULLBRIGHT);
+        let phase = (now_ms as f32) * 0.0042;
+        let z_off = 0.08 * PX;
+        let th_off = -0.63 * PX;
+        for r in 0..rows {
+            for c in 0..10 {
+                if !shape.solid(c, r, cfg.wear_tear, entity_seed) {
+                    continue;
+                }
+                let wave = ((c as f32 * 0.55) + (r as f32 * 0.38) - phase).sin();
+                if wave <= 0.42 {
+                    continue;
+                }
+                let p00 = grid[c][r];
+                let p10 = grid[c + 1][r];
+                let p11 = grid[c + 1][r + 1];
+                let p01 = grid[c][r + 1];
+                let shimmer = if wave > 0.78 { 0xE8B8FF } else { 0x9F64FF };
+                let _ = draw.quad(
+                    &binding.sprite,
+                    [
+                        [p00.x, p00.y, p00.z + z_off],
+                        [p01.x, p01.y, p01.z + z_off],
+                        [p11.x, p11.y, p11.z + z_off],
+                        [p10.x, p10.y, p10.z + z_off],
+                    ],
+                    binding.map_uv(cape_uv_back(c, r)),
+                    shimmer,
+                );
+                let _ = draw.quad(
+                    &binding.sprite,
+                    [
+                        [p10.x, p10.y, p10.z + th_off],
+                        [p11.x, p11.y, p11.z + th_off],
+                        [p01.x, p01.y, p01.z + th_off],
+                        [p00.x, p00.y, p00.z + th_off],
+                    ],
+                    binding.map_uv(cape_uv_front(c, r)),
+                    shimmer,
+                );
+            }
+        }
+        draw.set_light(orig_light);
     }
 
     // Optional emissive glow overlay pass at fullbright light
     if cfg.glow_enabled {
-        if let Some(glow_tex) = glow_sprite {
+        if let Some(glow_tex) = glow_binding {
             draw.set_light(FULLBRIGHT);
             render_mesh(draw, glow_tex, 0xFF_FFFF);
             draw.set_light(orig_light);
@@ -257,26 +299,27 @@ pub fn render_player_cape(
 
     // Optional cape-textured Elytra wing overlays when wearing an Elytra (`x=22..35, y=0..21` region on sheet)
     if wearing_elytra && cfg.elytra_cape_wings {
-        render_elytra_wings(draw, sprite, cape_tint, gliding, cloth.avg_speed);
+        render_elytra_wings(draw, binding, cape_tint, gliding, cloth.avg_speed);
     }
 
     // Subtle water bead droplets (`CapeFxRenderer`)
     if cfg.cape_fx && !env.beads.is_empty() {
         draw.set_light(FULLBRIGHT);
+        let bead_uv = binding.map_uv([1.0, 1.0, 2.0, 2.0]);
         for b in &env.beads {
             let bx = b.x_px * PX;
             let by = b.y_px * PX;
             let bz = (2.45 + b.size * 0.3) * PX;
             let s = (0.35 * b.size) * PX;
             let _ = draw.quad(
-                sprite,
+                &binding.sprite,
                 [
                     [bx - s, by - s, bz],
                     [bx - s, by + s, bz],
                     [bx + s, by + s, bz],
                     [bx + s, by - s, bz],
                 ],
-                [1.0, 1.0, 2.0, 2.0],
+                bead_uv,
                 0x88D8FF,
             );
         }
@@ -312,7 +355,7 @@ pub fn render_player_cape(
 
 fn render_elytra_wings(
     draw: &mut dyn BlockEntityDrawContext,
-    sprite: &str,
+    tex: &CapeTextureBinding,
     tint: u32,
     gliding: bool,
     speed: f32,
@@ -324,6 +367,7 @@ fn render_elytra_wings(
     let u1 = 34.0 / 64.0 * 16.0;
     let v0 = 0.0;
     let v1 = 21.0 / 32.0 * 16.0;
+    let mapped_uv = tex.map_uv([u0, v0, u1, v1]);
 
     for side in [-1.0f32, 1.0f32] {
         draw.push();
@@ -335,14 +379,14 @@ fn render_elytra_wings(
         let x0 = if side < 0.0 { -w } else { 0.0 };
         let x1 = if side < 0.0 { 0.0 } else { w };
         let _ = draw.quad(
-            sprite,
+            &tex.sprite,
             [
                 [x0, 0.0, 0.0],
                 [x0, h, 0.0],
                 [x1, h, 0.0],
                 [x1, 0.0, 0.0],
             ],
-            [u0, v0, u1, v1],
+            mapped_uv,
             tint,
         );
         draw.pop();

@@ -15,7 +15,7 @@ Port đầy đủ (clean-room WebAssembly `mod.wasm`, API `0.2`) từ **Custom C
   - Phản ứng mưa/nước (`CapeWet`), giọt nước & hơi nóng Nether/cháy (`CapeFx`), âm thanh vỗ nhẹ dùng âm thanh vanilla (`CapeSounds`), 9 loại hạt (`souls, embers, soul_fire, snow, sparkles, hearts, notes, magic, glow`).
   - Hỗ trợ cánh **Elytra** mang họa tiết áo choàng (`elytra_cape_wings`).
   - Hỗ trợ ảnh tĩnh **`.png`** và ảnh động **`.gif`**, kèm texture theo trạng thái (`_sneak`, `_sprint`, `_glide`, `_swim`, `_hurt`).
-  - Quản lý bộ nhớ Dynamic Texture chuẩn Horizon (`<= 4 MiB` toàn mod, LRU tự giải phóng).
+  - Pipeline texture lai tối ưu cho Horizon WASM: 6 áo choàng built-in & mask phát sáng nạp qua `register_runtime_sprites` (`TextureAtlas::Gui`), còn texture cục bộ `.png`/`.gif` và sprite trạng thái patch động qua slot `horizon/modimage` (`ClientHost::mod_image`).
 
 ### 2. 7 Tiện ích WASM đi kèm
 1. **Smooth Zoom**: Giữ phím `C` để phóng to (`1.5x..50x`, mặc định `4x`), lăn chuột điều chỉnh zoom, làm mượt log-exponential và tự giảm độ nhạy chuột theo `1/zoom`.
@@ -57,7 +57,7 @@ Mở kho áo choàng trong game: nhấn phím `K`, nút **Capes** ở Pause/Titl
 
 ## Build trên GitHub Actions (Không build trên máy cục bộ)
 Workflow `.github/workflows/build-wasm.yml` tự động:
-1. Clone `https://github.com/rdbtCVS/horizon` (mặc định commit `ae632edf48f6cae3ba52a5c81523ec712488c9cc`).
+1. Clone `https://github.com/rdbtCVS/horizon` (mặc định commit `f1bb66f353cf67f2aa4665293fc75c8d91186fc7`, tương thích trực tiếp với bản Horizon `0.2` Nightly `f1bb66f` và forward-compatible với các bản mới hơn).
 2. Cài Rust toolchain từ `tools/ci/rust-version` (`1.99.1`) cùng `rust-src` và `wasm32-unknown-unknown`.
 3. Chạy `cargo test --lib` trên pure-Rust unit tests.
 4. Build `cargo-horizon-mod`, stage crate vào workspace Horizon để đóng gói `custom_capes_hzn.hmod` bằng `cargo horizon-mod build --wasm`, kiểm tra với `cargo horizon-mod check --json` và tải lên GitHub Artifact.

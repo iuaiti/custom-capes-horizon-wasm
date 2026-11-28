@@ -79,7 +79,7 @@ impl PhotoModeState {
     }
 
     pub fn tick_controls(&mut self, host: &dyn ClientHost, base_yaw: f32, base_pitch: f32) {
-        if !self.active || host.current_screen().is_some() {
+        if !self.active || !host.playing() || host.observed_screen_id().is_some() {
             return;
         }
         let speed = 0.16;

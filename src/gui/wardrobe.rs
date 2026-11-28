@@ -1,7 +1,7 @@
 //! Wardrobe & Settings GUI screen built with Horizon `DrawContext` and `mod_api::client::widgets`.
 
-use crate::capes::CapeDefinition;
-use crate::capes::loader::DynamicCapeTextures;
+use crate::capes::loader::{DynamicCapeTextures, builtin_sprite_name};
+use crate::capes::{CapeDefinition, CapeOrigin};
 use crate::config::{ModConfig, ParticleEffectKind};
 use crate::physics::style::{CapeMaterial, CapeShape};
 use crate::utilities::crosshair::STYLE_NAMES;
@@ -287,16 +287,19 @@ impl WardrobeScreenState {
                 draw.fill([rx, ry + card_h - 1.5, card_w, 1.5], 0xFFE6_B848);
             }
 
-            // Cape thumbnail sprite (`10x16` face cropped from 64x32 atlas slot)
+            // Cape thumbnail sprite (`10x16` face cropped from 64x32 sheet)
             let thumb_x = rx + (card_w - 24.0) * 0.5;
             let thumb_y = ry + 8.0;
-            let slot_key = format!("thumb_{}", cape.id);
             let mut drew = false;
-            if let Some(sprite) = textures.sprite_for(&slot_key) {
-                drew = draw.sprite(sprite, [1.0, 1.0, 10.0, 16.0], [thumb_x, thumb_y, 24.0, 38.0], None);
+            if cape.origin == CapeOrigin::Builtin {
+                let sprite = builtin_sprite_name(&cape.id);
+                drew = draw.sprite(&sprite, [1.0, 1.0, 10.0, 16.0], [thumb_x, thumb_y, 24.0, 38.0], None);
             }
             if !drew {
-                draw.fill([thumb_x, thumb_y, 24.0, 38.0], 0xFF00_0000 | cape.accent_rgb);
+                let (rgba, cw, ch) = cape.main.frame_at(0);
+                if !draw_cape_pixel_preview(draw, rgba, cw, ch, [thumb_x, thumb_y, 24.0, 38.0]) {
+                    draw.fill([thumb_x, thumb_y, 24.0, 38.0], 0xFF00_0000 | cape.accent_rgb);
+                }
             }
 
             let short_name: String = cape.name.chars().take(11).collect();
@@ -329,15 +332,14 @@ impl WardrobeScreenState {
         let pv_x = side_x + (preview_w - 40.0) * 0.5;
         let pv_y = by + 42.0;
         let mut drew_pv = false;
-        if let Some(sprite) = textures.sprite_for("active") {
-            let (cw, ch) = capes
-                .get(&cfg.equipped_cape)
-                .map_or((64, 32), |c| c.main.dimensions());
-            let sx = 1.0 * (cw as f32 / 64.0);
-            let sy = 1.0 * (ch as f32 / 32.0);
-            let sw_src = 10.0 * (cw as f32 / 64.0);
-            let sh_src = 16.0 * (ch as f32 / 32.0);
-            drew_pv = draw.sprite(sprite, [sx, sy, sw_src, sh_src], [pv_x, pv_y, 40.0, 64.0], None);
+        if let Some(binding) = textures.binding_for("active") {
+            drew_pv = draw.sprite(&binding.sprite, binding.front_face_px_rect(), [pv_x, pv_y, 40.0, 64.0], None);
+        }
+        if !drew_pv {
+            let fallback = capes.get(&cfg.equipped_cape).map(|c| c.main.frame_at(0));
+            if let Some((rgba, cw, ch)) = fallback {
+                drew_pv = draw_cape_pixel_preview(draw, rgba, cw, ch, [pv_x, pv_y, 40.0, 64.0]);
+            }
         }
         if !drew_pv {
             let col = capes.get(&cfg.equipped_cape).map_or(0x465AC4, |c| c.accent_rgb);
@@ -644,6 +646,44 @@ impl WardrobeScreenState {
 #[inline]
 pub fn over(rect: [f32; 4], pt: [f32; 2]) -> bool {
     pt[0] >= rect[0] && pt[0] <= rect[0] + rect[2] && pt[1] >= rect[1] && pt[1] <= rect[1] + rect[3]
+}
+
+/// Renders a crisp 10x16 software preview of the cape's front face from raw decoded RGBA bytes.
+fn draw_cape_pixel_preview(
+    draw: &mut dyn DrawContext,
+    rgba: &[u8],
+    w: u32,
+    h: u32,
+    dst: [f32; 4],
+) -> bool {
+    if w == 0 || h == 0 || rgba.len() < (w * h * 4) as usize {
+        return false;
+    }
+    let cell_w = dst[2] / 10.0;
+    let cell_h = dst[3] / 16.0;
+    let mut drew_any = false;
+    for row in 0..16u32 {
+        let sy = (((1.5 + row as f32) * (h as f32 / 32.0)).floor() as u32).min(h - 1);
+        for col in 0..10u32 {
+            let sx = (((1.5 + col as f32) * (w as f32 / 64.0)).floor() as u32).min(w - 1);
+            let idx = ((sy * w + sx) * 4) as usize;
+            let [r, g, b, a] = [rgba[idx], rgba[idx + 1], rgba[idx + 2], rgba[idx + 3]];
+            if a >= 128 {
+                let argb = (u32::from(a) << 24) | (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b);
+                draw.fill(
+                    [
+                        dst[0] + col as f32 * cell_w,
+                        dst[1] + row as f32 * cell_h,
+                        cell_w.ceil(),
+                        cell_h.ceil(),
+                    ],
+                    argb,
+                );
+                drew_any = true;
+            }
+        }
+    }
+    drew_any
 }
 
 pub fn draw_quick_button(draw: &mut dyn DrawContext, rect: [f32; 4], mouse: [f32; 2]) {
