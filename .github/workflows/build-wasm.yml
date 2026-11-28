@@ -106,10 +106,12 @@ jobs:
           cargo horizon-mod check "${HMOD}" --json | tee check-report.json
           python3 - <<'PY'
           import json
-          report = json.load(open("check-report.json", "r", encoding="utf-8"))
-          assert report.get("wasm") is True, f"Expected wasm=true, got: {report}"
-          assert report.get("id") == "custom_capes_hzn", f"Unexpected id: {report}"
-          print("Verified .hmod package:", json.dumps(report, indent=2))
+          payload = json.load(open("check-report.json", "r", encoding="utf-8"))
+          assert payload.get("ok") is True, f"Check failed: {payload}"
+          report = payload.get("report", payload)
+          assert report.get("wasm") is True, f"Expected wasm=true, got: {payload}"
+          assert report.get("id") == "custom_capes_hzn", f"Unexpected id: {payload}"
+          print("Verified .hmod package:", json.dumps(payload, indent=2))
           PY
 
       - name: Collect dist artifacts and SHA256
