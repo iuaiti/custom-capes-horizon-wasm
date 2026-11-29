@@ -184,7 +184,7 @@ fn entity_in_water(
     if let Some(c) = captured {
         return c.is_in_water;
     }
-    host.entity_fluid_heights(ent).is_some_and(|fluids| {
+    ent.fluid_heights(host).is_some_and(|fluids| {
         fluids
             .iter()
             .any(|(id, height)| id == "minecraft:water" && *height > 0.0)
@@ -200,7 +200,7 @@ fn entity_under_water(
     tick_count: u64,
     under_water_until: u64,
 ) -> bool {
-    host.entity_eye_fluid(ent)
+    ent.eye_fluid(host)
         .flatten()
         .is_some_and(|id| id == "minecraft:water")
         || (local && tick_count <= under_water_until)
@@ -244,7 +244,7 @@ fn resolve_player_pose(
             _ => (false, false, false, false, 1.8),
         };
     }
-    if let Some(bounds) = host.entity_bounding_box(ent) {
+    if let Some(bounds) = ent.bounding_box(host) {
         return match infer_pose_from_bounds(bounds) {
             InferredBodyPose::Sleeping => (false, false, true, false, 0.2),
             InferredBodyPose::Horizontal => {
@@ -500,7 +500,7 @@ impl Hooks for CustomCapesMod {
                 let pos = ent.position(host).unwrap_or([0.0, 64.0, 0.0]);
                 let vel = ent.velocity(host).unwrap_or([0.0; 3]);
                 let vel_f32 = [vel[0] as f32, vel[1] as f32, vel[2] as f32];
-                let fallback_yaw = host.entity_rotation(ent).map_or(0.0, |[yaw, _]| yaw);
+                let fallback_yaw = ent.rotation(host).map_or(0.0, |[yaw, _]| yaw);
                 let body_yaw = ent
                     .body_yaw(host)
                     .or_else(|| captured.map(|c| c.body_rot))
