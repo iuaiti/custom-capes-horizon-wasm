@@ -62,6 +62,7 @@ pub struct CapeDefinition {
     pub name: String,
     pub origin: CapeOrigin,
     pub accent_rgb: u32,
+    pub has_elytra_texture: bool,
     pub main: CapePixels,
     pub glow: Option<DecodedImage>,
     pub states: [Option<CapePixels>; 5],

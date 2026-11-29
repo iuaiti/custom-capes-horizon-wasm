@@ -1,6 +1,9 @@
-//! Exact Vanilla Minecraft cape kinematics ported from Horizon's `AvatarBob` & `ClientAvatarState`.
+//! Exact Vanilla Minecraft cape kinematics ported from Horizon's `AvatarBob`, `ClientAvatarState`, and `ElytraAnimation`.
 
+use std::f32::consts::PI as PI_F32;
 use std::f64::consts::PI;
+
+pub const ELYTRA_RESTING: [f32; 3] = [PI_F32 / 12.0, 0.0, -PI_F32 / 12.0];
 
 /// Cape simulation mode selectable in Wardrobe, Mod Options, and `/capes physics`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,6 +53,8 @@ pub struct VanillaCapeState {
     pub bob_o: f32,
     pub swim: f32,
     pub swim_o: f32,
+    pub elytra_old: [f32; 3],
+    pub elytra_angles: [f32; 3],
     pub fall_fly_ticks: u32,
     pub last_tick_stepped: u64,
 }
@@ -74,12 +79,14 @@ impl VanillaCapeState {
             bob_o: 0.0,
             swim: 0.0,
             swim_o: 0.0,
+            elytra_old: ELYTRA_RESTING,
+            elytra_angles: ELYTRA_RESTING,
             fall_fly_ticks: 0,
             last_tick_stepped: 0,
         }
     }
 
-    /// Advances vanilla cloak simulation by one 20 Hz game tick.
+    /// Advances vanilla cloak & elytra simulation by one 20 Hz game tick.
     /// Idempotent per `tick_count` so remote players rendered at high FPS still step cleanly at 20 Hz.
     #[allow(clippy::too_many_arguments)]
     pub fn tick(
@@ -89,6 +96,7 @@ impl VanillaCapeState {
         vel: [f32; 3],
         on_ground: bool,
         alive: bool,
+        crouching: bool,
         swimming: bool,
         riding: bool,
         gliding: bool,
@@ -110,6 +118,8 @@ impl VanillaCapeState {
             self.bob_o = 0.0;
             self.swim = if swimming { 1.0 } else { 0.0 };
             self.swim_o = self.swim;
+            self.elytra_old = ELYTRA_RESTING;
+            self.elytra_angles = ELYTRA_RESTING;
             self.fall_fly_ticks = 0;
             return;
         }
@@ -176,12 +186,50 @@ impl VanillaCapeState {
             (self.swim - 0.09).max(0.0)
         };
 
+        // `ElytraAnimation.tick` (`mobs.rs:5099-5127`)
+        self.elytra_old = self.elytra_angles;
+        let elytra_target = if gliding {
+            let len = (vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2]).sqrt();
+            let ratio = if vel[1] < 0.0 && len > 0.0 {
+                1.0 - (-vel[1] / len).clamp(0.0, 1.0).powf(1.5)
+            } else {
+                1.0
+            };
+            [
+                PI_F32 / 12.0 + (PI_F32 / 9.0 - PI_F32 / 12.0) * ratio,
+                0.0,
+                -PI_F32 / 12.0 + (-PI_F32 / 2.0 + PI_F32 / 12.0) * ratio,
+            ]
+        } else if crouching {
+            [PI_F32 * 2.0 / 9.0, 0.087_266_46, -PI_F32 / 4.0]
+        } else {
+            ELYTRA_RESTING
+        };
+        for (angle, target) in self.elytra_angles.iter_mut().zip(elytra_target) {
+            *angle += (target - *angle) * 0.3;
+        }
+
         // `LivingEntityRenderState.fallFlyingTicks`
         self.fall_fly_ticks = if gliding {
             self.fall_fly_ticks.saturating_add(1)
         } else {
             0
         };
+    }
+
+    pub fn fall_flying_scale(&self, partial: f32) -> f32 {
+        if self.fall_fly_ticks > 0 {
+            let p = partial.clamp(0.0, 1.0);
+            let ticks = self.fall_fly_ticks as f32 + p;
+            (ticks * ticks / 100.0).clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    }
+
+    pub fn elytra_angles(&self, partial: f32) -> [f32; 3] {
+        let p = partial.clamp(0.0, 1.0);
+        std::array::from_fn(|i| self.elytra_old[i] + (self.elytra_angles[i] - self.elytra_old[i]) * p)
     }
 
     /// Computes `[cape_flap, cape_lean, cape_lean2]` in degrees using frame-interpolated `partial`.
@@ -197,12 +245,7 @@ impl VanillaCapeState {
             cloak_i - at_i
         });
 
-        let fall_flying_scale = if self.fall_fly_ticks > 0 {
-            let ticks = self.fall_fly_ticks as f32 + p;
-            (ticks * ticks / 100.0).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
+        let fall_flying_scale = self.fall_flying_scale(p);
 
         let rad = f64::from(body_yaw_deg) * (PI / 180.0);
         let sin = rad.sin();
@@ -250,8 +293,8 @@ mod tests {
     #[test]
     fn vanilla_rest_pose_has_zero_angles() {
         let mut st = VanillaCapeState::new();
-        st.tick(1, [0.0, 64.0, 0.0], [0.0; 3], true, true, false, false, false);
-        st.tick(2, [0.0, 64.0, 0.0], [0.0; 3], true, true, false, false, false);
+        st.tick(1, [0.0, 64.0, 0.0], [0.0; 3], true, true, false, false, false, false);
+        st.tick(2, [0.0, 64.0, 0.0], [0.0; 3], true, true, false, false, false, false);
         let [flap, lean, lean2] = st.cape_angles(0.5, 0.0, 1.0);
         assert!(flap.abs() < 1e-5);
         assert!(lean.abs() < 1e-5);
@@ -279,6 +322,7 @@ mod tests {
                     false,
                     false,
                     false,
+                    false,
                 );
             }
             let [_, lean0, lean2_0] = st.cape_angles(0.0, yaw, 1.0);
@@ -293,17 +337,17 @@ mod tests {
     #[test]
     fn vanilla_falling_and_jumping_flap_bounds() {
         let mut st = VanillaCapeState::new();
-        st.tick(1, [0.0, 100.0, 0.0], [0.0; 3], false, true, false, false, false);
+        st.tick(1, [0.0, 100.0, 0.0], [0.0; 3], false, true, false, false, false, false);
         for t in 2..=15u64 {
-            st.tick(t, [0.0, 100.0 - (t as f64) * 1.2, 0.0], [0.0, -1.2, 0.0], false, true, false, false, false);
+            st.tick(t, [0.0, 100.0 - (t as f64) * 1.2, 0.0], [0.0, -1.2, 0.0], false, true, false, false, false, false);
         }
         let [fall_flap, _, _] = st.cape_angles(0.5, 0.0, 1.0);
         assert!(fall_flap > 20.0 && fall_flap <= 32.0, "fall_flap={fall_flap}");
 
         let mut jump = VanillaCapeState::new();
-        jump.tick(1, [0.0, 64.0, 0.0], [0.0; 3], false, true, false, false, false);
+        jump.tick(1, [0.0, 64.0, 0.0], [0.0; 3], false, true, false, false, false, false);
         for t in 2..=8u64 {
-            jump.tick(t, [0.0, 64.0 + (t as f64) * 0.4, 0.0], [0.0, 0.4, 0.0], false, true, false, false, false);
+            jump.tick(t, [0.0, 64.0 + (t as f64) * 0.4, 0.0], [0.0, 0.4, 0.0], false, true, false, false, false, false);
         }
         let [jump_flap, _, _] = jump.cape_angles(0.5, 0.0, 1.0);
         assert!(jump_flap >= -6.0 && jump_flap < 0.0, "jump_flap={jump_flap}");
@@ -312,8 +356,8 @@ mod tests {
     #[test]
     fn vanilla_teleport_over_10_blocks_snaps_cloak() {
         let mut st = VanillaCapeState::new();
-        st.tick(1, [0.0, 64.0, 0.0], [0.0; 3], true, true, false, false, false);
-        st.tick(2, [500.0, 64.0, -300.0], [0.0; 3], true, true, false, false, false);
+        st.tick(1, [0.0, 64.0, 0.0], [0.0; 3], true, true, false, false, false, false);
+        st.tick(2, [500.0, 64.0, -300.0], [0.0; 3], true, true, false, false, false, false);
         let [flap, lean, lean2] = st.cape_angles(0.5, 0.0, 1.0);
         assert!(flap.abs() < 1e-5 && lean.abs() < 1e-5 && lean2.abs() < 1e-5);
         assert!((st.cloak[0] - 500.0).abs() < 1e-9);
@@ -322,9 +366,9 @@ mod tests {
     #[test]
     fn vanilla_strafe_clamps_lean2() {
         let mut st = VanillaCapeState::new();
-        st.tick(1, [0.0, 64.0, 0.0], [0.0; 3], true, true, false, false, false);
+        st.tick(1, [0.0, 64.0, 0.0], [0.0; 3], true, true, false, false, false, false);
         for t in 2..=12u64 {
-            st.tick(t, [t as f64 * 0.5, 64.0, 0.0], [0.5, 0.0, 0.0], true, true, false, false, false);
+            st.tick(t, [t as f64 * 0.5, 64.0, 0.0], [0.5, 0.0, 0.0], true, true, false, false, false, false);
         }
         let [_, _, lean2] = st.cape_angles(0.5, 0.0, 1.0);
         assert!((lean2 - 20.0).abs() < 1e-3, "expected clamped +20, got {lean2}");
@@ -334,9 +378,28 @@ mod tests {
     fn vanilla_gliding_reduces_lean() {
         let mut st = VanillaCapeState::new();
         for t in 1..=20u64 {
-            st.tick(t, [0.0, 100.0, t as f64 * 0.5], [0.0, 0.0, 0.5], false, true, false, false, true);
+            st.tick(t, [0.0, 100.0, t as f64 * 0.5], [0.0, 0.0, 0.5], false, true, false, false, false, true);
         }
         let [_, lean, _] = st.cape_angles(0.5, 0.0, 1.0);
         assert!(lean.abs() < 1e-3, "full fall_flying_scale should clamp lean to 0, got {lean}");
+    }
+
+    #[test]
+    fn vanilla_elytra_angles_rest_crouch_and_glide() {
+        let mut st = VanillaCapeState::new();
+        st.tick(1, [0.0, 64.0, 0.0], [0.0; 3], true, true, false, false, false, false);
+        assert!((st.elytra_angles(0.5)[2] - ELYTRA_RESTING[2]).abs() < 1e-5);
+
+        for t in 2..=25u64 {
+            st.tick(t, [0.0, 64.0, 0.0], [0.0; 3], true, true, true, false, false, false);
+        }
+        let crouch = st.elytra_angles(1.0);
+        assert!(crouch[0] > 0.6 && crouch[2] < -0.7, "crouch={crouch:?}");
+
+        for t in 26..=55u64 {
+            st.tick(t, [0.0, 80.0, t as f64], [0.0, 0.0, 1.0], false, true, false, false, false, true);
+        }
+        let glide = st.elytra_angles(1.0);
+        assert!(glide[2] < -1.5, "level glide should spread z_rot near -PI/2, got {glide:?}");
     }
 }

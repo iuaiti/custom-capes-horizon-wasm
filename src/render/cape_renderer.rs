@@ -388,11 +388,13 @@ pub fn render_player_cape(
     entity_seed: u32,
     partial: f32,
     pitch_deg: f32,
+    crouching: bool,
     gliding: bool,
     in_water: bool,
     visually_swimming: bool,
     invisible_or_spectator: bool,
     wearing_elytra: bool,
+    has_elytra_texture: bool,
     wearing_chestplate: bool,
     body_yaw_deg: f32,
     world_pos: [f64; 3],
@@ -419,8 +421,13 @@ pub fn render_player_cape(
     draw.push();
 
     // Match Horizon's `base_transform_at` (`mobs/render.rs`) from `mob_pose(feet - camera, body_yaw)`:
+    let fly_scale = if gliding { vanilla.fall_flying_scale(partial) } else { 0.0 };
     let swim_amount = vanilla.swim_amount(partial);
-    if swim_amount > 0.001 {
+    if fly_scale > 0.001 {
+        draw.rotate_about([0.0, 1.0, 0.0], 180.0, [0.0, 0.0, 0.0]);
+        draw.rotate_about([1.0, 0.0, 0.0], fly_scale * (-90.0 - pitch_deg), [0.0, 0.0, 0.0]);
+        draw.scale([-1.0, -1.0, 1.0]);
+    } else if swim_amount > 0.001 {
         let target_deg = if in_water { -90.0 - pitch_deg } else { -90.0 };
         draw.rotate_about([0.0, 1.0, 0.0], 180.0, [0.0, 0.0, 0.0]);
         draw.rotate_about([1.0, 0.0, 0.0], swim_amount * target_deg, [0.0, 0.0, 0.0]);
@@ -435,6 +442,16 @@ pub fn render_player_cape(
     // `AvatarRenderer.scale(0.9375)` then `LivingEntityRenderer` `-1.501` Y shift to shoulder level.
     draw.scale([0.9375, 0.9375, 0.9375]);
     draw.translate([0.0, -1.501, 0.0]);
+
+    // When wearing an Elytra, suppress the cape and optionally draw vanilla-proportioned wing overlay
+    // *before* chestplate / `HumanoidPart::Body` transforms (`WingsLayer` uses root pose + `[0, 0, 0.125]`).
+    if wearing_elytra {
+        if cfg.custom_elytra_wings && has_elytra_texture {
+            render_elytra_wings(draw, binding, 0xFF_FFFF, vanilla.elytra_angles(partial), crouching);
+        }
+        draw.pop();
+        return;
+    }
 
     // Vanilla `CapeLayer` / Horizon `perspective.rs:1243`: shift cape slightly up & back over chestplate armor.
     if wearing_chestplate {
@@ -462,19 +479,6 @@ pub fn render_player_cape(
         {
             draw.scale([body.pose.x_scale, body.pose.y_scale, body.pose.z_scale]);
         }
-    }
-
-    if wearing_elytra {
-        if cfg.elytra_cape_wings {
-            let speed = match mode {
-                CapePhysicsMode::Vanilla => vanilla.speed_px_s(),
-                CapePhysicsMode::Stick => stick.speed,
-                CapePhysicsMode::Cloth => cloth.avg_speed,
-            };
-            render_elytra_wings(draw, binding, 0xFF_FFFF, gliding, speed);
-        }
-        draw.pop();
-        return;
     }
 
     // Slight darkening when soaked by rain/water (`CapeWet`).
@@ -630,58 +634,147 @@ fn draw_beads(
     draw.set_light(orig_light);
 }
 
+#[allow(clippy::too_many_arguments)]
+fn draw_wing_box(
+    draw: &mut dyn BlockEntityDrawContext,
+    tex: &CapeTextureBinding,
+    tint: u32,
+    x_min: f32,
+    x_max: f32,
+    y_min: f32,
+    y_max: f32,
+    z_min: f32,
+    z_max: f32,
+    u_left: f32,
+    u_right: f32,
+) {
+    let v0 = 2.0 / 32.0 * 16.0;
+    let v1 = 22.0 / 32.0 * 16.0;
+    let u_edge_l = 22.0 / 64.0 * 16.0;
+    let u_edge_m = 24.0 / 64.0 * 16.0;
+    let u_edge_r = 34.0 / 64.0 * 16.0;
+    let u_edge_rr = 36.0 / 64.0 * 16.0;
+
+    // Outer +Z face
+    let _ = draw.quad(
+        &tex.sprite,
+        [
+            [x_max, y_min, z_max],
+            [x_max, y_max, z_max],
+            [x_min, y_max, z_max],
+            [x_min, y_min, z_max],
+        ],
+        tex.map_uv([u_left, v0, u_right, v1]),
+        tint,
+    );
+    // Inner -Z face
+    let _ = draw.quad(
+        &tex.sprite,
+        [
+            [x_min, y_min, z_min],
+            [x_min, y_max, z_min],
+            [x_max, y_max, z_min],
+            [x_max, y_min, z_min],
+        ],
+        tex.map_uv([u_right, v0, u_left, v1]),
+        tint,
+    );
+    // +X thickness edge
+    let _ = draw.quad(
+        &tex.sprite,
+        [
+            [x_max, y_min, z_min],
+            [x_max, y_max, z_min],
+            [x_max, y_max, z_max],
+            [x_max, y_min, z_max],
+        ],
+        tex.map_uv([u_edge_l, v0, u_edge_m, v1]),
+        tint,
+    );
+    // -X thickness edge
+    let _ = draw.quad(
+        &tex.sprite,
+        [
+            [x_min, y_min, z_max],
+            [x_min, y_max, z_max],
+            [x_min, y_max, z_min],
+            [x_min, y_min, z_min],
+        ],
+        tex.map_uv([u_edge_r, v0, u_edge_rr, v1]),
+        tint,
+    );
+    // Top edge (-Y)
+    let _ = draw.quad(
+        &tex.sprite,
+        [
+            [x_max, y_min, z_min],
+            [x_max, y_min, z_max],
+            [x_min, y_min, z_max],
+            [x_min, y_min, z_min],
+        ],
+        tex.map_uv([u_left, 0.0, u_right, v0]),
+        tint,
+    );
+    // Bottom edge (+Y)
+    let _ = draw.quad(
+        &tex.sprite,
+        [
+            [x_max, y_max, z_max],
+            [x_max, y_max, z_min],
+            [x_min, y_max, z_min],
+            [x_min, y_max, z_max],
+        ],
+        tex.map_uv([u_left, 0.0, u_right, v0]),
+        tint,
+    );
+}
+
+/// Vanilla `ElytraModel` geometry (`left_wing` & `right_wing` with `CubeDeformation(1.0)`) and `ElytraAnimation`.
 fn render_elytra_wings(
     draw: &mut dyn BlockEntityDrawContext,
     tex: &CapeTextureBinding,
     tint: u32,
-    gliding: bool,
-    speed: f32,
+    angles_rad: [f32; 3],
+    crouching: bool,
 ) {
-    let spread = if gliding { 52.0 } else { (14.0 + (speed * 0.4).min(18.0)).clamp(14.0, 32.0) };
-    let pitch = if gliding { 24.0 } else { 8.0 };
-    // Elytra wing UV: x=22..34, y=0..21 on 64x32 sheet -> scaled * 16
-    let u0 = 22.0 / 64.0 * 16.0;
-    let u1 = 34.0 / 64.0 * 16.0;
-    let v0 = 0.0;
-    let v1 = 21.0 / 32.0 * 16.0;
-    let mapped_uv = tex.map_uv([u0, v0, u1, v1]);
+    draw.push();
+    draw.translate([0.0, 0.0, 2.0 * PX]);
+    let y_wing = if crouching { 3.0 * PX } else { 0.0 };
+    let u_hinge = 24.0 / 64.0 * 16.0;
+    let u_inner = 34.0 / 64.0 * 16.0;
+    let rx_deg = angles_rad[0].to_degrees();
+    let ry_deg = angles_rad[1].to_degrees();
+    let rz_deg = angles_rad[2].to_degrees();
 
-    for side in [-1.0f32, 1.0f32] {
+    for (left, pivot_x, invert) in [(true, 5.0 * PX, 1.0f32), (false, -5.0 * PX, -1.0f32)] {
         draw.push();
-        draw.translate([side * 5.0 * PX, 0.0, 2.3 * PX]);
-        draw.rotate_about([0.0, 0.0, 1.0], -side * spread, [0.0, 0.0, 0.0]);
-        draw.rotate_about([1.0, 0.0, 0.0], pitch, [0.0, 0.0, 0.0]);
-        let w = 10.0 * PX;
-        let h = 20.0 * PX;
-        let x_left = if side < 0.0 { 0.0 } else { w };
-        let x_right = if side < 0.0 { -w } else { 0.0 };
-        // Outer +Z face
-        let _ = draw.quad(
-            &tex.sprite,
-            [
-                [x_left, 0.0, 0.0],
-                [x_left, h, 0.0],
-                [x_right, h, 0.0],
-                [x_right, 0.0, 0.0],
-            ],
-            mapped_uv,
+        draw.translate([pivot_x, y_wing, 0.0]);
+        draw.rotate_about([0.0, 0.0, 1.0], invert * rz_deg, [0.0, 0.0, 0.0]);
+        draw.rotate_about([0.0, 1.0, 0.0], invert * ry_deg, [0.0, 0.0, 0.0]);
+        draw.rotate_about([1.0, 0.0, 0.0], rx_deg, [0.0, 0.0, 0.0]);
+
+        // Slight +0.08 px outer bloat over vanilla `CubeDeformation(1.0)` when overlay is enabled.
+        let (x_min, x_max, u_left, u_right) = if left {
+            (-11.08 * PX, 1.08 * PX, u_hinge, u_inner)
+        } else {
+            (-1.08 * PX, 11.08 * PX, u_inner, u_hinge)
+        };
+        draw_wing_box(
+            draw,
+            tex,
             tint,
-        );
-        // Inner -Z face
-        let z_in = -0.35 * PX;
-        let _ = draw.quad(
-            &tex.sprite,
-            [
-                [x_right, 0.0, z_in],
-                [x_right, h, z_in],
-                [x_left, h, z_in],
-                [x_left, 0.0, z_in],
-            ],
-            mapped_uv,
-            tint,
+            x_min,
+            x_max,
+            -1.08 * PX,
+            21.08 * PX,
+            -1.08 * PX,
+            3.08 * PX,
+            u_left,
+            u_right,
         );
         draw.pop();
     }
+    draw.pop();
 }
 
 pub fn submit_motion_trails<'a>(

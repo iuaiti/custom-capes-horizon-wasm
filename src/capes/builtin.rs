@@ -52,7 +52,23 @@ fn lerp_u8(a: u8, b: u8, t: f32) -> u8 {
     (a as f32 + (b as f32 - a as f32) * t).round().clamp(0.0, 255.0) as u8
 }
 
-/// Fill the shared 64x32 edge strips and elytra wing rectangle (`x=22..35, y=0..21`).
+/// Clean-room curved wing silhouette inside the 10x20 Elytra wing UV box (`col in 0..10`, `row in 0..20`).
+#[inline]
+fn in_elytra_wing_mask(col: usize, row: usize) -> bool {
+    const COL_MAX_ROW: [usize; 10] = [16, 18, 19, 19, 19, 18, 17, 16, 15, 13];
+    if col >= 10 || row >= 20 {
+        return false;
+    }
+    if row == 0 && !(1..=8).contains(&col) {
+        return false;
+    }
+    if row == 1 && col == 9 {
+        return false;
+    }
+    row <= COL_MAX_ROW[col]
+}
+
+/// Fill the shared 64x32 edge strips and curved Elytra wing sprite (`texOffs(22, 0)`).
 fn fill_edges_and_elytra(
     buf: &mut [u8],
     glow: &mut [u8],
@@ -69,15 +85,37 @@ fn fill_edges_and_elytra(
         set_px(buf, 64, 0, y, trim);
         set_px(buf, 64, 11, y, trim);
     }
-    // Elytra region in standard 64x32 cape sheet (x=22..35, y=0..21)
-    for y in 0..=21 {
-        for x in 22..=35 {
-            let is_border = x == 22 || x == 35 || y == 0 || y == 21;
-            let is_rib = y == 7 || (y > 7 && (x == 25 || x == 32) && y % 2 == 0);
+
+    // Elytra top edge strip (`x=25..33, y=0..2`) and outer/inner depth strips (`x=22..24`, `x=34..36`)
+    for x in 25..33 {
+        set_px(buf, 64, x, 0, trim);
+        set_px(buf, 64, x, 1, trim);
+    }
+    for row in 1..=16usize {
+        set_px(buf, 64, 22, 2 + row, trim);
+        set_px(buf, 64, 23, 2 + row, trim);
+    }
+    for row in 2..=13usize {
+        set_px(buf, 64, 34, 2 + row, trim);
+        set_px(buf, 64, 35, 2 + row, trim);
+    }
+
+    // Curved 10x20 Elytra wing silhouette at `x=24..34, y=2..22` (outside alpha remains 0).
+    for row in 0..20usize {
+        for col in 0..10usize {
+            if !in_elytra_wing_mask(col, row) {
+                continue;
+            }
+            let edge_left = col == 0 || !in_elytra_wing_mask(col - 1, row);
+            let edge_right = col == 9 || !in_elytra_wing_mask(col + 1, row);
+            let edge_top = row == 0 || !in_elytra_wing_mask(col, row - 1);
+            let edge_bot = row == 19 || !in_elytra_wing_mask(col, row + 1);
+            let is_border = edge_left || edge_right || edge_top || edge_bot;
+            let is_rib = row == 6 || (row > 6 && (col == 2 || col == 6) && row % 2 == 0);
             let px = if is_border || is_rib { trim } else { base };
-            set_px(buf, 64, x, y, px);
+            set_px(buf, 64, 24 + col, 2 + row, px);
             if emissive && (is_border || is_rib) {
-                set_px(glow, 64, x, y, trim);
+                set_px(glow, 64, 24 + col, 2 + row, trim);
             }
         }
     }
@@ -293,6 +331,9 @@ mod tests {
             // Center back pixel (col=4 -> x=5, row=6 -> y=7) should be opaque.
             let idx = (7 * 64 + 5) * 4;
             assert_eq!(rgba[idx + 3], 255, "{} missing opaque pixel", c.id);
+            // Outer bottom corner of Elytra UV box (`x=33, y=21`) should stay transparent for curved wing shape.
+            let corner_idx = (21 * 64 + 33) * 4;
+            assert_eq!(rgba[corner_idx + 3], 0, "{} expected transparent elytra corner", c.id);
         }
     }
 }

@@ -103,6 +103,7 @@ impl SimulationManager {
             velocity,
             on_ground,
             alive,
+            crouching,
             swimming,
             riding,
             gliding,

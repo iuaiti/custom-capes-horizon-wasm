@@ -18,7 +18,7 @@ Clean-room **WebAssembly (`mod.wasm`)** port of **Custom Capes 4.1.0** for **Hor
   - **Motion Trail**: World-space translucent ribbon frames emitted during high-speed movement/flight.
   - **Wear & Tear**: Deterministic procedural edge notches (`0..100%`).
   - **Weather & Biome Reactivity**: Rain/water saturation (`CapeWet` darkening + animated falling water beads), Nether/fire updrafts, End low-gravity float, vanilla-sound cape rustling (`CapeSounds`), and 9 ambient particle trails (`souls, embers, soul_fire, snow, sparkles, hearts, notes, magic, glow`).
-  - **Cape-Textured Elytra Wings**: Replaces the cloth cape while wearing an Elytra and draws matching wing quads from the `22..35 × 0..21` cape-sheet region (`elytra_cape_wings`), plus vanilla-matched chestplate back offset when wearing chest armor.
+  - **Vanilla Elytra Handling & Optional Overlay**: Wearing an Elytra cleanly hides the custom cape so Horizon's vanilla Elytra renders with zero clutter (`custom_elytra_wings` defaults to `false`). Enabling `Elytra Overlay` draws vanilla-proportioned curved cape-textured wings (`texOffs(22, 0)`) driven by vanilla `ElytraAnimation`.
 - **Custom Textures & Animations**:
   - Supports static **`.png`** and multi-frame animated **`.gif`** capes, plus state-specific overrides (`_sneak`, `_sprint`, `_glide`, `_swim`, `_hurt`).
   - **Hybrid WASM Texture Pipeline** (compatible with Horizon `f1bb66f` and newer `0.2` builds): built-in clean-room capes & glow masks register into `TextureAtlas::Gui` via `Hooks::register_runtime_sprites`, while custom local `.png`/`.gif` and dynamic state textures patch live into `horizon/modimage` (`ClientHost::mod_image`).
