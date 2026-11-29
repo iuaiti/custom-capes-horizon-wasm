@@ -8,7 +8,7 @@ Clean-room **WebAssembly (`mod.wasm`)** port of **Custom Capes 4.1.0** for **Hor
 
 ### 1. Vanilla-Style Custom Capes (with Optional Cloth Physics)
 - **Vanilla Physics (Default)**:
-  - **Vanilla `10×16×1` Rigid Cape**: Faithful implementation of Minecraft / Horizon's `AvatarBob` (`moveCloak` cloak trail easing, teleport snap protection `> 10` blocks, walk bobbing flap, crouch tilt, swim rotation, fall-flying reduction) with smooth frame `partial` interpolation, exact `0.9375` avatar scaling, un-mirrored UVs, chestplate armor offset, and automatic Elytra suppression.
+  - **Vanilla `10×16×1` Rigid Cape**: Faithful implementation of Minecraft / Horizon's `AvatarBob` (`moveCloak` cloak trail easing, teleport snap protection `> 10` blocks, walk bobbing flap, crouch tilt, swim rotation, fall-flying reduction) with smooth frame `partial` interpolation, exact `0.9375` avatar scaling, un-mirrored UVs, chestplate armor offset, and automatic hiding while wearing an Elytra.
   - **Optional Modes**: Switch anytime via the Wardrobe GUI or `/capes physics <vanilla|stick|cloth>` to **Classic Stick** (`16`-point spine) or **Cloth `11×17`** (187-vertex Verlet fabric mesh).
 - **6 Cape Shapes (`CapeShape`)**: `Classic`, `Tattered`, `Pointed`, `Short`, `Royal` (`1.45×` drape length), and `Tassels` (hem fringe).
 - **4 Fabric Materials (`CapeMaterial`)**: `Cloth`, `Silk`, `Leather`, and `Chainmail` — tuning dynamic physics modes (`Stick` / `Cloth`).
@@ -18,7 +18,7 @@ Clean-room **WebAssembly (`mod.wasm`)** port of **Custom Capes 4.1.0** for **Hor
   - **Motion Trail**: World-space translucent ribbon frames emitted during high-speed movement/flight.
   - **Wear & Tear**: Deterministic procedural edge notches (`0..100%`).
   - **Weather & Biome Reactivity**: Rain/water saturation (`CapeWet` darkening + animated falling water beads), Nether/fire updrafts, End low-gravity float, vanilla-sound cape rustling (`CapeSounds`), and 9 ambient particle trails (`souls, embers, soul_fire, snow, sparkles, hearts, notes, magic, glow`).
-  - **Vanilla Elytra Handling & Optional Overlay**: Wearing an Elytra cleanly hides the custom cape so Horizon's vanilla Elytra renders with zero clutter (`custom_elytra_wings` defaults to `false`). Enabling `Elytra Overlay` draws vanilla-proportioned curved cape-textured wings (`texOffs(22, 0)`) driven by vanilla `ElytraAnimation`.
+  - **Chestplate & Vanilla Elytra Behavior**: Automatically offsets the cape slightly up and back over chest armor, and cleanly hides the cape whenever wearing an Elytra so Horizon renders the vanilla Elytra untouched.
 - **Custom Textures & Animations**:
   - Supports static **`.png`** and multi-frame animated **`.gif`** capes, plus state-specific overrides (`_sneak`, `_sprint`, `_glide`, `_swim`, `_hurt`).
   - **Hybrid WASM Texture Pipeline** (compatible with Horizon `f1bb66f` and newer `0.2` builds): built-in clean-room capes & glow masks register into `TextureAtlas::Gui` via `Hooks::register_runtime_sprites`, while custom local `.png`/`.gif` and dynamic state textures patch live into `horizon/modimage` (`ClientHost::mod_image`).
@@ -38,7 +38,7 @@ Clean-room **WebAssembly (`mod.wasm`)** port of **Custom Capes 4.1.0** for **Hor
 Horizon Nightly `f1bb66f353cf67f2aa4665293fc75c8d91186fc7` does not expose a WASM API to replace vanilla `Mob::cape` directly or hide the standalone vanilla `CapeLayer` (per-part `"cape"` hiding via `render_player_pre` was introduced later in Horizon PR `#19989`).
 
 - If your Minecraft account currently has an official vanilla cape equipped and you do not want both capes drawn at once, set **Options → Skin Customization → Cape: OFF**.
-- Chest armor offset and Elytra wing suppression are automatically matched on the mod's cape layer.
+- Chest armor offset and automatic cape hiding when wearing an Elytra match vanilla `CapeLayer`.
 
 ---
 
@@ -78,7 +78,7 @@ Optional companion filenames alongside `<name>.png` / `<name>.gif`:
 ---
 
 ## Installation
-1. Download `custom_capes_hzn.hmod` from **GitHub Actions** artifacts (or build via CI).
+1. Download `custom_capes_hzn.hmod` from [**GitHub Releases**](https://github.com/iuaiti/custom-capes-horizon-wasm/releases) (or from **GitHub Actions** artifacts).
 2. Copy `custom_capes_hzn.hmod` into `<game_dir>/horizon-mods/`.
 3. Enable `mod.custom_capes_hzn:true` in `horizon-mods.txt`.
 
@@ -88,7 +88,7 @@ Optional companion filenames alongside `<name>.png` / `<name>.gif`:
 [`build-wasm.yml`](.github/workflows/build-wasm.yml) builds the WASM mod cleanly on Ubuntu CI without requiring local Rust compilation:
 1. Checks out `https://github.com/rdbtCVS/horizon` at pinned revision `f1bb66f353cf67f2aa4665293fc75c8d91186fc7` (compatible with Horizon `f1bb66f` and forward-compatible with newer `0.2` builds).
 2. Installs the pinned Rust toolchain (`1.99.1`) with `rust-src` and `wasm32-unknown-unknown`.
-3. Runs `cargo test --lib` (`21` unit tests).
+3. Runs `cargo test --lib` (`28` unit tests).
 4. Builds `cargo-horizon-mod`, stages the mod crate inside the Horizon tree, packages `custom_capes_hzn.hmod` via `cargo horizon-mod build --wasm`, validates it with `cargo horizon-mod check --json`, and uploads the `.hmod` artifact.
 
 ---

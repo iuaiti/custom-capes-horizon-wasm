@@ -45,7 +45,6 @@ pub enum GuiAction {
     ToggleSounds,
     ToggleFx,
     StepWear(i16),
-    ToggleElytra,
     ToggleZoom,
     StepZoomFactor(f32),
     ToggleCrosshair,
@@ -383,8 +382,7 @@ impl WardrobeScreenState {
         self.draw_toggle_row(draw, mouse, [x1, by + 48.0, half, 18.0], "Enchanted Glint", if cfg.enchanted_glint { "ON" } else { "OFF" }, GuiAction::ToggleGlint);
         self.draw_toggle_row(draw, mouse, [x0, by + 70.0, half, 18.0], "Motion Trail", if cfg.motion_trail { "ON" } else { "OFF" }, GuiAction::ToggleTrail);
         self.draw_toggle_row(draw, mouse, [x1, by + 70.0, half, 18.0], "Rustle Sounds", if cfg.cape_sounds { "ON" } else { "OFF" }, GuiAction::ToggleSounds);
-        self.draw_toggle_row(draw, mouse, [x0, by + 92.0, half, 18.0], "Rain / Fire FX", if cfg.cape_fx { "ON" } else { "OFF" }, GuiAction::ToggleFx);
-        self.draw_toggle_row(draw, mouse, [x1, by + 92.0, half, 18.0], "Elytra Overlay", if cfg.custom_elytra_wings { "ON" } else { "OFF" }, GuiAction::ToggleElytra);
+        self.draw_toggle_row(draw, mouse, [x0, by + 92.0, pw - 24.0, 18.0], "Rain / Fire FX", if cfg.cape_fx { "ON" } else { "OFF" }, GuiAction::ToggleFx);
 
         // Motion % and Wear & Tear +/- rows
         self.draw_toggle_row(draw, mouse, [x0, by + 114.0, half * 0.72, 18.0], "Motion %", &format!("{}%", cfg.motion), GuiAction::StepMotion(10));
@@ -562,7 +560,6 @@ impl WardrobeScreenState {
                     cfg.wear_tear = (i16::from(cfg.wear_tear) + d).clamp(0, 100) as u8;
                     self.save_requested = true;
                 }
-                GuiAction::ToggleElytra => { cfg.custom_elytra_wings = !cfg.custom_elytra_wings; self.save_requested = true; }
                 GuiAction::ToggleZoom => { cfg.zoom.enabled = !cfg.zoom.enabled; self.save_requested = true; }
                 GuiAction::StepZoomFactor(d) => {
                     cfg.zoom.default_factor = (cfg.zoom.default_factor + d).clamp(1.5, 50.0);

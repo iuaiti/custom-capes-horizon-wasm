@@ -200,25 +200,6 @@ pub fn accent_rgb_of(rgba: &[u8]) -> u32 {
     (r << 16) | (g << 8) | b
 }
 
-/// Checks whether a cape texture contains non-transparent wing artwork in the `x=24..34, y=2..22` Elytra region.
-pub fn pixels_have_elytra_art(pixels: &CapePixels) -> bool {
-    let (rgba, w, h) = pixels.frame_at(0);
-    if w == 0 || h == 0 || rgba.len() < (w * h * 4) as usize {
-        return false;
-    }
-    for py in 2..22u32 {
-        let sy = (py * h / 32).min(h - 1);
-        for px in 24..34u32 {
-            let sx = (px * w / 64).min(w - 1);
-            let idx = ((sy * w + sx) * 4) as usize;
-            if rgba[idx + 3] >= 128 {
-                return true;
-            }
-        }
-    }
-    false
-}
-
 pub fn decode_png(bytes: &[u8]) -> Result<DecodedImage, String> {
     let mut decoder = png::Decoder::new(Cursor::new(bytes));
     decoder.set_transformations(Transformations::EXPAND | Transformations::STRIP_16);
@@ -430,7 +411,6 @@ pub fn scan_capes(files: &dyn ConfigFiles) -> BTreeMap<String, CapeDefinition> {
                 name: b.name.to_owned(),
                 origin: CapeOrigin::Builtin,
                 accent_rgb: b.accent_rgb,
-                has_elytra_texture: true,
                 main,
                 glow,
                 states: [None, None, None, None, None],
@@ -508,7 +488,6 @@ pub fn scan_capes(files: &dyn ConfigFiles) -> BTreeMap<String, CapeDefinition> {
         });
         let (first_rgba, fw, fh) = main.frame_at(0);
         let accent_rgb = accent_rgb_of(first_rgba);
-        let has_elytra_texture = pixels_have_elytra_art(&main);
         if glow.is_none() {
             glow = extract_glow_mask(fw, fh, first_rgba);
         }
@@ -529,7 +508,6 @@ pub fn scan_capes(files: &dyn ConfigFiles) -> BTreeMap<String, CapeDefinition> {
                 name: prettify_name(&key),
                 origin: CapeOrigin::LocalFile,
                 accent_rgb,
-                has_elytra_texture,
                 main,
                 glow,
                 states,
@@ -777,23 +755,5 @@ mod tests {
         assert!((mapped[1] - 2.0).abs() < 1e-5);
         assert!((mapped[2] - 6.0).abs() < 1e-5);
         assert!((mapped[3] - 3.0).abs() < 1e-5);
-    }
-
-    #[test]
-    fn elytra_art_detector_distinguishes_populated_vs_blank() {
-        let (builtin_rgba, _) = generate_builtin_cape("royal");
-        let builtin_px = CapePixels::Still(DecodedImage {
-            width: 64,
-            height: 32,
-            rgba: builtin_rgba,
-        });
-        assert!(pixels_have_elytra_art(&builtin_px));
-
-        let blank_px = CapePixels::Still(DecodedImage {
-            width: 64,
-            height: 32,
-            rgba: vec![0u8; 64 * 32 * 4],
-        });
-        assert!(!pixels_have_elytra_art(&blank_px));
     }
 }

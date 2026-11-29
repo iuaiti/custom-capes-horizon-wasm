@@ -1,7 +1,7 @@
 id = "custom_capes_hzn"
 name = "Custom Capes"
 version = "4.1.0"
-description = "Vanilla-style custom capes (PNG/GIF, glow, glint, trails, elytra wings, optional cloth physics) and visual utilities for Horizon WASM."
+description = "Vanilla-style custom capes (PNG/GIF, glow, glint, trails, optional cloth physics) and visual utilities for Horizon WASM."
 authors = ["Iuaititi"]
 license = "MIT"
 api = "0.2"

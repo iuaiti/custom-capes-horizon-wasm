@@ -23,8 +23,6 @@
   "custom_capes_hzn.setting.trail": "Motion Trail",
   "custom_capes_hzn.setting.sounds": "Cape Rustle Sounds",
   "custom_capes_hzn.setting.fx": "Rain, Wetness & Fire FX",
-  "custom_capes_hzn.setting.custom_elytra_wings": "Cape Elytra Overlay",
-  "custom_capes_hzn.setting.custom_elytra_wings.tip": "Draw cape-textured Elytra wing overlay when wearing an Elytra (OFF shows vanilla Elytra cleanly).",
   "custom_capes_hzn.setting.zoom_enabled": "Enable Smooth Zoom",
   "custom_capes_hzn.setting.zoom_factor": "Default Zoom Factor",
   "custom_capes_hzn.setting.crosshair_enabled": "Enable Custom Crosshair",

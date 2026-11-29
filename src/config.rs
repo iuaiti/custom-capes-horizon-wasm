@@ -256,7 +256,6 @@ pub struct ModConfig {
     pub cape_sounds: bool,
     pub cape_fx: bool,
     pub wear_tear: u8,
-    pub custom_elytra_wings: bool,
     pub player_capes: BTreeMap<String, String>,
     pub zoom: ZoomConfig,
     pub crosshair: CrosshairConfig,
@@ -284,7 +283,6 @@ impl Default for ModConfig {
             cape_sounds: true,
             cape_fx: true,
             wear_tear: 0,
-            custom_elytra_wings: false,
             player_capes: BTreeMap::new(),
             zoom: ZoomConfig::default(),
             crosshair: CrosshairConfig::default(),
@@ -400,9 +398,6 @@ impl ModConfig {
         if let Some(v) = host.setting_bool("fx") {
             self.cape_fx = v;
         }
-        if let Some(v) = host.setting_bool("custom_elytra_wings") {
-            self.custom_elytra_wings = v;
-        }
         if let Some(v) = host.setting_bool("zoom_enabled") {
             self.zoom.enabled = v;
         }
@@ -448,7 +443,6 @@ impl ModConfig {
         host.set_setting(MOD_ID, "trail", if self.motion_trail { "true" } else { "false" });
         host.set_setting(MOD_ID, "sounds", if self.cape_sounds { "true" } else { "false" });
         host.set_setting(MOD_ID, "fx", if self.cape_fx { "true" } else { "false" });
-        host.set_setting(MOD_ID, "custom_elytra_wings", if self.custom_elytra_wings { "true" } else { "false" });
         host.set_setting(MOD_ID, "zoom_enabled", if self.zoom.enabled { "true" } else { "false" });
         host.set_setting(MOD_ID, "zoom_factor", &format!("{:.1}", self.zoom.default_factor));
         host.set_setting(MOD_ID, "crosshair_enabled", if self.crosshair.enabled { "true" } else { "false" });
@@ -497,8 +491,6 @@ pub fn setting_specs() -> Vec<SettingSpec> {
         SettingSpec::toggle("trail", "custom_capes_hzn.setting.trail", false),
         SettingSpec::toggle("sounds", "custom_capes_hzn.setting.sounds", true),
         SettingSpec::toggle("fx", "custom_capes_hzn.setting.fx", true),
-        SettingSpec::toggle("custom_elytra_wings", "custom_capes_hzn.setting.custom_elytra_wings", false)
-            .tooltip("custom_capes_hzn.setting.custom_elytra_wings.tip"),
         SettingSpec::toggle("zoom_enabled", "custom_capes_hzn.setting.zoom_enabled", true),
         SettingSpec::range("zoom_factor", "custom_capes_hzn.setting.zoom_factor", 1.5, 50.0, 0.5, 4.0),
         SettingSpec::toggle("crosshair_enabled", "custom_capes_hzn.setting.crosshair_enabled", false),
@@ -551,6 +543,5 @@ mod tests {
         let parsed: ModConfig = serde_json::from_slice(legacy_json).unwrap();
         assert_eq!(parsed.physics_mode(), CapePhysicsMode::Vanilla);
         assert_eq!(parsed.physics_mode, 0);
-        assert!(!parsed.custom_elytra_wings);
     }
 }
