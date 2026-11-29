@@ -10,7 +10,7 @@ use cloth::{CapeCloth, CapeTrail, Medium, StepEnv, StickSimulation};
 use environment::CapeEnvironment;
 use style::{CapeMaterial, CapeShape};
 use std::collections::HashMap;
-pub use vanilla::{CapePhysicsMode, VanillaCapeState};
+pub use vanilla::{CapePhysicsMode, InferredBodyPose, VanillaCapeState, infer_pose_from_bounds};
 
 #[derive(Clone, Debug)]
 pub struct PlayerCapeSim {

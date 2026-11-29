@@ -36,6 +36,38 @@ impl CapePhysicsMode {
     }
 }
 
+/// Approximate body stance inferred from an entity's world bounding box (`minecraft:scale`-invariant).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InferredBodyPose {
+    Standing,
+    Crouching,
+    Horizontal,
+    Sleeping,
+}
+
+/// Infers a player's stance from its axis-aligned bounding box when `EntityRef::pose` is unavailable
+/// (such as on multiplayer clients in Horizon `f1bb66f`).
+pub fn infer_pose_from_bounds(bounds: [[f64; 3]; 2]) -> InferredBodyPose {
+    let w = (bounds[1][0] - bounds[0][0])
+        .abs()
+        .max((bounds[1][2] - bounds[0][2]).abs()) as f32;
+    let h = (bounds[1][1] - bounds[0][1]).abs() as f32;
+    if !w.is_finite() || !h.is_finite() || w < 1e-4 {
+        return InferredBodyPose::Standing;
+    }
+    if w <= 0.26 && h <= 0.26 {
+        return InferredBodyPose::Sleeping;
+    }
+    let ratio = h / w;
+    if ratio < 1.5 {
+        InferredBodyPose::Horizontal
+    } else if ratio < 2.75 {
+        InferredBodyPose::Crouching
+    } else {
+        InferredBodyPose::Standing
+    }
+}
+
 /// Vanilla Minecraft `ClientAvatarState` / `AvatarBob` cloak lag, walk bobbing, swim blend, and glide ramp.
 #[derive(Clone, Debug)]
 pub struct VanillaCapeState {
@@ -184,25 +216,40 @@ impl VanillaCapeState {
         };
     }
 
+    /// `LivingEntityRenderState.fallFlyingScale`: `(ticks * ticks / 100.0).clamp(0.0, 1.0)`.
+    pub fn fall_flying_scale(&self, partial: f32) -> f32 {
+        if self.fall_fly_ticks > 0 {
+            let ticks = self.fall_fly_ticks as f32 + partial.clamp(0.0, 1.0);
+            (ticks * ticks / 100.0).clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    }
+
     /// Computes `[cape_flap, cape_lean, cape_lean2]` in degrees using frame-interpolated `partial`.
-    pub fn cape_angles(&self, partial: f32, body_yaw_deg: f32, motion_scale: f32) -> [f32; 3] {
+    pub fn cape_angles(
+        &self,
+        partial: f32,
+        body_yaw_deg: f32,
+        motion_scale: f32,
+        crouching: bool,
+    ) -> [f32; 3] {
         if !self.initialized {
             return [0.0; 3];
         }
         let p = partial.clamp(0.0, 1.0);
         let a = f64::from(p);
-        let d: [f64; 3] = std::array::from_fn(|i| {
+        let mut d: [f64; 3] = std::array::from_fn(|i| {
             let at_i = self.pos_o[i] + (self.pos[i] - self.pos_o[i]) * a;
             let cloak_i = self.cloak_o[i] + (self.cloak[i] - self.cloak_o[i]) * a;
             cloak_i - at_i
         });
+        if crouching {
+            // Horizon `perspective.rs`: `m.extra.avatar.cloak[1] -= 0.125; cloak_o[1] -= 0.125;`
+            d[1] -= 0.125;
+        }
 
-        let fall_flying_scale = if self.fall_fly_ticks > 0 {
-            let ticks = self.fall_fly_ticks as f32 + p;
-            (ticks * ticks / 100.0).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
+        let fall_flying_scale = self.fall_flying_scale(p);
 
         let rad = f64::from(body_yaw_deg) * (PI / 180.0);
         let sin = rad.sin();
@@ -252,7 +299,7 @@ mod tests {
         let mut st = VanillaCapeState::new();
         st.tick(1, [0.0, 64.0, 0.0], [0.0; 3], true, true, false, false, false);
         st.tick(2, [0.0, 64.0, 0.0], [0.0; 3], true, true, false, false, false);
-        let [flap, lean, lean2] = st.cape_angles(0.5, 0.0, 1.0);
+        let [flap, lean, lean2] = st.cape_angles(0.5, 0.0, 1.0, false);
         assert!(flap.abs() < 1e-5);
         assert!(lean.abs() < 1e-5);
         assert!(lean2.abs() < 1e-5);
@@ -281,9 +328,9 @@ mod tests {
                     false,
                 );
             }
-            let [_, lean0, lean2_0] = st.cape_angles(0.0, yaw, 1.0);
-            let [_, lean5, _] = st.cape_angles(0.5, yaw, 1.0);
-            let [_, lean1, _] = st.cape_angles(1.0, yaw, 1.0);
+            let [_, lean0, lean2_0] = st.cape_angles(0.0, yaw, 1.0, false);
+            let [_, lean5, _] = st.cape_angles(0.5, yaw, 1.0, false);
+            let [_, lean1, _] = st.cape_angles(1.0, yaw, 1.0, false);
             assert!(lean0 > 60.0 && lean0 <= 150.0, "yaw={yaw} lean={lean0}");
             assert!((lean0 - lean5).abs() < 5.0 && (lean5 - lean1).abs() < 5.0);
             assert!(lean2_0.abs() < 1e-3, "pure forward should have ~0 sideways lean, got {lean2_0}");
@@ -297,7 +344,7 @@ mod tests {
         for t in 2..=15u64 {
             st.tick(t, [0.0, 100.0 - (t as f64) * 1.2, 0.0], [0.0, -1.2, 0.0], false, true, false, false, false);
         }
-        let [fall_flap, _, _] = st.cape_angles(0.5, 0.0, 1.0);
+        let [fall_flap, _, _] = st.cape_angles(0.5, 0.0, 1.0, false);
         assert!(fall_flap > 20.0 && fall_flap <= 32.0, "fall_flap={fall_flap}");
 
         let mut jump = VanillaCapeState::new();
@@ -305,7 +352,7 @@ mod tests {
         for t in 2..=8u64 {
             jump.tick(t, [0.0, 64.0 + (t as f64) * 0.4, 0.0], [0.0, 0.4, 0.0], false, true, false, false, false);
         }
-        let [jump_flap, _, _] = jump.cape_angles(0.5, 0.0, 1.0);
+        let [jump_flap, _, _] = jump.cape_angles(0.5, 0.0, 1.0, false);
         assert!(jump_flap >= -6.0 && jump_flap < 0.0, "jump_flap={jump_flap}");
     }
 
@@ -314,7 +361,7 @@ mod tests {
         let mut st = VanillaCapeState::new();
         st.tick(1, [0.0, 64.0, 0.0], [0.0; 3], true, true, false, false, false);
         st.tick(2, [500.0, 64.0, -300.0], [0.0; 3], true, true, false, false, false);
-        let [flap, lean, lean2] = st.cape_angles(0.5, 0.0, 1.0);
+        let [flap, lean, lean2] = st.cape_angles(0.5, 0.0, 1.0, false);
         assert!(flap.abs() < 1e-5 && lean.abs() < 1e-5 && lean2.abs() < 1e-5);
         assert!((st.cloak[0] - 500.0).abs() < 1e-9);
     }
@@ -326,7 +373,7 @@ mod tests {
         for t in 2..=12u64 {
             st.tick(t, [t as f64 * 0.5, 64.0, 0.0], [0.5, 0.0, 0.0], true, true, false, false, false);
         }
-        let [_, _, lean2] = st.cape_angles(0.5, 0.0, 1.0);
+        let [_, _, lean2] = st.cape_angles(0.5, 0.0, 1.0, false);
         assert!((lean2 - 20.0).abs() < 1e-3, "expected clamped +20, got {lean2}");
     }
 
@@ -336,7 +383,47 @@ mod tests {
         for t in 1..=20u64 {
             st.tick(t, [0.0, 100.0, t as f64 * 0.5], [0.0, 0.0, 0.5], false, true, false, false, true);
         }
-        let [_, lean, _] = st.cape_angles(0.5, 0.0, 1.0);
+        let [_, lean, _] = st.cape_angles(0.5, 0.0, 1.0, false);
         assert!(lean.abs() < 1e-3, "full fall_flying_scale should clamp lean to 0, got {lean}");
+    }
+
+    #[test]
+    fn infer_pose_from_bounds_detects_all_stances_and_scales() {
+        assert_eq!(infer_pose_from_bounds([[0.0, 0.0, 0.0], [0.6, 1.8, 0.6]]), InferredBodyPose::Standing);
+        assert_eq!(infer_pose_from_bounds([[0.0, 0.0, 0.0], [0.6, 1.5, 0.6]]), InferredBodyPose::Crouching);
+        assert_eq!(infer_pose_from_bounds([[0.0, 0.0, 0.0], [0.6, 0.6, 0.6]]), InferredBodyPose::Horizontal);
+        assert_eq!(infer_pose_from_bounds([[0.0, 0.0, 0.0], [0.2, 0.2, 0.2]]), InferredBodyPose::Sleeping);
+        // Half-scale and double-scale players keep the same height/width ratio.
+        assert_eq!(infer_pose_from_bounds([[0.0, 0.0, 0.0], [0.3, 0.3, 0.3]]), InferredBodyPose::Horizontal);
+        assert_eq!(infer_pose_from_bounds([[0.0, 0.0, 0.0], [1.2, 3.0, 1.2]]), InferredBodyPose::Crouching);
+        assert_eq!(infer_pose_from_bounds([[0.0, 0.0, 0.0], [1.2, 3.6, 1.2]]), InferredBodyPose::Standing);
+    }
+
+    #[test]
+    fn swim_amount_ramps_and_decays_smoothly() {
+        let mut st = VanillaCapeState::new();
+        st.tick(1, [0.0, 64.0, 0.0], [0.0; 3], false, true, false, false, false);
+        assert!((st.swim_amount(0.5) - 0.0).abs() < 1e-5);
+        st.tick(2, [0.0, 64.0, 0.0], [0.0; 3], false, true, true, false, false);
+        assert!((st.swim_amount(0.0) - 0.0).abs() < 1e-5);
+        assert!((st.swim_amount(0.5) - 0.045).abs() < 1e-5);
+        assert!((st.swim_amount(1.0) - 0.09).abs() < 1e-5);
+        for t in 3..=20u64 {
+            st.tick(t, [0.0, 64.0, 0.0], [0.0; 3], false, true, true, false, false);
+        }
+        assert!((st.swim_amount(1.0) - 1.0).abs() < 1e-5);
+        st.tick(21, [0.0, 64.0, 0.0], [0.0; 3], false, true, false, false, false);
+        assert!((st.swim_amount(0.5) - 0.955).abs() < 1e-5);
+    }
+
+    #[test]
+    fn crouching_lowers_cape_flap_by_0_125_cloak_offset() {
+        let mut st = VanillaCapeState::new();
+        st.tick(1, [0.0, 64.0, 0.0], [0.0; 3], true, true, false, false, false);
+        st.tick(2, [0.0, 64.0, 0.0], [0.0; 3], true, true, false, false, false);
+        let [stand_flap, _, _] = st.cape_angles(0.5, 0.0, 1.0, false);
+        let [crouch_flap, _, _] = st.cape_angles(0.5, 0.0, 1.0, true);
+        assert!(stand_flap.abs() < 1e-5);
+        assert!((crouch_flap - (-1.25)).abs() < 1e-4, "got {crouch_flap}");
     }
 }

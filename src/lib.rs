@@ -1,4 +1,4 @@
-//! Custom Capes 1.0.0 for Horizon (`mod.wasm`, API 0.2, Horizon f1bb66f) with 100% clean-room assets.
+//! Custom Capes 1.0.1 for Horizon (`mod.wasm`, API 0.2, Horizon f1bb66f) with 100% clean-room assets.
 
 mod capes;
 mod commands;
@@ -19,20 +19,64 @@ use gui::wardrobe::{
 };
 use physics::environment::RegisteredParticles;
 use physics::style::{CapeMaterial, CapeShape};
-use physics::{CapePhysicsMode, SimulationManager};
-use render::cape_renderer::{render_player_cape, submit_motion_trails};
+use physics::{CapePhysicsMode, InferredBodyPose, SimulationManager, infer_pose_from_bounds};
+use render::cape_renderer::{RenderPoseInfo, render_player_cape, submit_motion_trails};
 
 use mod_api::{
-    BlockScreenEffect, ClientHost, ClientResourcesReloadedEvent, ClientSetupEvent,
-    ClientTickPostEvent, ClientTickPreEvent, CommandEvent, EquipmentSlot,
-    ExtractBlockScreenEffectEvent, Flow, Hooks, InputKeyEvent, KeyAction, KeyRegistration,
-    RegisterClientCommandsEvent, RegisterRuntimeSpritesEvent, Registrar, RegistrationContext,
-    RenderPlayerPostEvent, ScreenKeyPressedPreEvent, ScreenMouseButtonPressedPreEvent,
-    ScreenMouseScrolledPreEvent, ScreenRenderPostEvent, SubmitCustomGeometryEvent,
+    BlockEntityDrawContext, BlockScreenEffect, ClientHost, ClientResourcesReloadedEvent,
+    ClientSetupEvent, ClientTickPostEvent, ClientTickPreEvent, CommandEvent, EntityRef,
+    EntityRenderLayer, EntityRenderState, EquipmentSlot, ExtractBlockScreenEffectEvent, Flow,
+    Hooks, InputKeyEvent, KeyAction, KeyRegistration, LayerTarget, PlayerModel, Pose, PosedParts,
+    RegisterClientCommandsEvent, RegisterEntityLayersEvent, RegisterRuntimeSpritesEvent,
+    Registrar, RegistrationContext, RenderPlayerPostEvent, ScreenKeyPressedPreEvent,
+    ScreenMouseButtonPressedPreEvent, ScreenMouseScrolledPreEvent, ScreenRenderPostEvent,
+    SubmitCustomGeometryEvent,
 };
 
-use std::collections::BTreeMap;
-use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+
+#[derive(Clone, Copy, Debug)]
+struct CapturedRenderState {
+    tick_captured: u64,
+    pose: Pose,
+    is_in_water: bool,
+    scale: f32,
+    is_upside_down: bool,
+    death_time: f32,
+    body_rot: f32,
+    bed_sleeping: bool,
+}
+
+struct CapeStateCaptureLayer;
+
+impl EntityRenderLayer for CapeStateCaptureLayer {
+    fn submit(
+        &self,
+        entity: &EntityRenderState,
+        _parts: Option<&PosedParts>,
+        _draw: &mut dyn BlockEntityDrawContext,
+    ) -> Result<(), String> {
+        if let Some(living) = entity.living {
+            with_state(|st| {
+                st.captured_render.insert(
+                    entity.id,
+                    CapturedRenderState {
+                        tick_captured: st.tick_count,
+                        pose: living.pose,
+                        is_in_water: living.is_in_water,
+                        scale: living.scale,
+                        is_upside_down: living.is_upside_down,
+                        death_time: living.death_time,
+                        body_rot: living.body_rot,
+                        bed_sleeping: living.bed_orientation.is_some(),
+                    },
+                );
+            });
+        }
+        Ok(())
+    }
+}
 
 struct AppState {
     initialized: bool,
@@ -43,6 +87,7 @@ struct AppState {
     capes: BTreeMap<String, capes::CapeDefinition>,
     textures: DynamicCapeTextures,
     sims: SimulationManager,
+    captured_render: HashMap<u32, CapturedRenderState>,
     wardrobe: WardrobeScreenState,
     open_wardrobe_requested: bool,
     reload_capes_requested: bool,
@@ -60,6 +105,7 @@ impl Default for AppState {
             capes: BTreeMap::new(),
             textures: DynamicCapeTextures::default(),
             sims: SimulationManager::default(),
+            captured_render: HashMap::new(),
             wardrobe: WardrobeScreenState::default(),
             open_wardrobe_requested: false,
             reload_capes_requested: false,
@@ -127,16 +173,111 @@ fn ensure_loaded_and_sync_textures(host: &mut dyn ClientHost, st: &mut AppState)
     }
 }
 
-fn is_swimming_or_submerged(
+fn entity_in_water(
     host: &dyn ClientHost,
-    ent: mod_api::EntityRef,
+    ent: EntityRef,
+    captured: Option<CapturedRenderState>,
+) -> bool {
+    if let Some(in_water) = ent.is_in_water(host) {
+        return in_water;
+    }
+    if let Some(c) = captured {
+        return c.is_in_water;
+    }
+    host.entity_fluid_heights(ent).is_some_and(|fluids| {
+        fluids
+            .iter()
+            .any(|(id, height)| id == "minecraft:water" && *height > 0.0)
+    })
+}
+
+fn entity_under_water(
+    host: &dyn ClientHost,
+    ent: EntityRef,
     in_water: bool,
+    visually_swimming: bool,
     local: bool,
     tick_count: u64,
     under_water_until: u64,
 ) -> bool {
-    (local && tick_count <= under_water_until)
-        || (in_water && ent.pose(host) == Some("swimming"))
+    host.entity_eye_fluid(ent)
+        .flatten()
+        .is_some_and(|id| id == "minecraft:water")
+        || (local && tick_count <= under_water_until)
+        || (in_water && visually_swimming)
+}
+
+fn pose_tuple_from_mod_pose(pose: Pose, bed_sleeping: bool, gliding: bool) -> (bool, bool, bool, bool, f32) {
+    if bed_sleeping || pose == Pose::Sleeping {
+        return (false, false, true, false, 0.2);
+    }
+    match pose {
+        Pose::SpinAttack => (false, false, false, true, 0.6),
+        Pose::Swimming => (true, false, false, false, 0.6),
+        Pose::FallFlying => (!gliding, false, false, false, 0.6),
+        Pose::Crouching => (false, true, false, false, 1.5),
+        _ => (false, false, false, false, 1.8),
+    }
+}
+
+/// Resolves `(visually_swimming, crouching, sleeping, spin_attack, unscaled_height)` across both
+/// singleplayer (`ent.pose`) and multiplayer (`EntityRenderLayer` + `entity_bounding_box`).
+fn resolve_player_pose(
+    host: &dyn ClientHost,
+    ent: EntityRef,
+    gliding: bool,
+    captured: Option<CapturedRenderState>,
+    prefer_captured: bool,
+) -> (bool, bool, bool, bool, f32) {
+    if prefer_captured {
+        if let Some(c) = captured {
+            return pose_tuple_from_mod_pose(c.pose, c.bed_sleeping, gliding);
+        }
+    }
+    if let Some(pose_str) = ent.pose(host) {
+        return match pose_str {
+            "sleeping" => (false, false, true, false, 0.2),
+            "spin_attack" => (false, false, false, true, 0.6),
+            "swimming" => (true, false, false, false, 0.6),
+            "fall_flying" => (!gliding, false, false, false, 0.6),
+            "crouching" => (false, true, false, false, 1.5),
+            _ => (false, false, false, false, 1.8),
+        };
+    }
+    if let Some(bounds) = host.entity_bounding_box(ent) {
+        return match infer_pose_from_bounds(bounds) {
+            InferredBodyPose::Sleeping => (false, false, true, false, 0.2),
+            InferredBodyPose::Horizontal => {
+                if captured.is_some_and(|c| c.pose == Pose::SpinAttack) {
+                    (false, false, false, true, 0.6)
+                } else {
+                    (!gliding, false, false, false, 0.6)
+                }
+            }
+            InferredBodyPose::Crouching => (false, true, false, false, 1.5),
+            InferredBodyPose::Standing => (false, false, false, false, 1.8),
+        };
+    }
+    if let Some(c) = captured {
+        return pose_tuple_from_mod_pose(c.pose, c.bed_sleeping, gliding);
+    }
+    (false, false, false, false, 1.8)
+}
+
+fn entity_sprinting(
+    host: &dyn ClientHost,
+    ent: EntityRef,
+    vel: [f32; 3],
+    crouching: bool,
+    visually_swimming: bool,
+    gliding: bool,
+) -> bool {
+    ent.is_sprinting(host).unwrap_or_else(|| {
+        !crouching
+            && !visually_swimming
+            && !gliding
+            && (vel[0] * vel[0] + vel[2] * vel[2]) > 0.058
+    })
 }
 
 fn sync_active_cape_textures(host: &mut dyn ClientHost, st: &mut AppState) {
@@ -148,13 +289,38 @@ fn sync_active_cape_textures(host: &mut dyn ClientHost, st: &mut AppState) {
         .and_then(|p| {
             let e = p.entity();
             let l = host.living(e)?;
-            let in_water = e.is_in_water(host).unwrap_or(false);
-            let swimming = is_swimming_or_submerged(host, e, in_water, true, tick_count, under_water_until);
+            let captured = st
+                .captured_render
+                .get(&e.id())
+                .copied()
+                .filter(|c| tick_count.saturating_sub(c.tick_captured) <= 2);
+            let gliding = l.is_gliding(host).unwrap_or(false);
+            let (visually_swimming, crouching, _, _, _) =
+                resolve_player_pose(host, e, gliding, captured, false);
+            let in_water = entity_in_water(host, e, captured);
+            let under_water = entity_under_water(
+                host,
+                e,
+                in_water,
+                visually_swimming,
+                true,
+                tick_count,
+                under_water_until,
+            );
+            let vel = e.velocity(host).unwrap_or([0.0; 3]);
+            let sprinting = entity_sprinting(
+                host,
+                e,
+                [vel[0] as f32, vel[1] as f32, vel[2] as f32],
+                crouching,
+                visually_swimming,
+                gliding,
+            );
             Some(CapeState::select(
-                e.is_crouching(host).unwrap_or(false),
-                e.is_sprinting(host).unwrap_or(false),
-                l.is_gliding(host).unwrap_or(false),
-                swimming,
+                crouching,
+                sprinting,
+                gliding,
+                visually_swimming || under_water,
                 l.health(host).unwrap_or(20.0),
                 l.max_health(host).unwrap_or(20.0),
             ))
@@ -264,6 +430,20 @@ impl Hooks for CustomCapesMod {
         event.sprites.extend(builtin_runtime_sprites());
     }
 
+    fn register_entity_layers(
+        &self,
+        _cx: &RegistrationContext,
+        event: &mut RegisterEntityLayersEvent<'_>,
+    ) {
+        let layer = Arc::new(CapeStateCaptureLayer);
+        let _ = event
+            .layers
+            .add(LayerTarget::Player(PlayerModel::Wide), layer.clone());
+        let _ = event
+            .layers
+            .add(LayerTarget::Player(PlayerModel::Slim), layer);
+    }
+
     fn client_setup(&self, _host: &mut dyn ClientHost, _event: &mut ClientSetupEvent) {}
 
     fn client_resources_reloaded(
@@ -312,24 +492,23 @@ impl Hooks for CustomCapesMod {
             if let Some(player) = host.local_player() {
                 let ent = player.entity();
                 let eid = ent.id();
+                let captured = st
+                    .captured_render
+                    .get(&eid)
+                    .copied()
+                    .filter(|c| st.tick_count.saturating_sub(c.tick_captured) <= 2);
                 let pos = ent.position(host).unwrap_or([0.0, 64.0, 0.0]);
                 let vel = ent.velocity(host).unwrap_or([0.0; 3]);
-                let body_yaw = ent.body_yaw(host).unwrap_or(0.0);
-                let head_yaw = ent.head_yaw(host).unwrap_or(body_yaw);
-                let crouching = ent.is_crouching(host).unwrap_or(false);
-                let sprinting = ent.is_sprinting(host).unwrap_or(false);
+                let vel_f32 = [vel[0] as f32, vel[1] as f32, vel[2] as f32];
+                let fallback_yaw = host.entity_rotation(ent).map_or(0.0, |[yaw, _]| yaw);
+                let body_yaw = ent
+                    .body_yaw(host)
+                    .or_else(|| captured.map(|c| c.body_rot))
+                    .unwrap_or(fallback_yaw);
+                let head_yaw = ent.head_yaw(host).unwrap_or(fallback_yaw);
                 let riding = ent.is_passenger(host).unwrap_or(false);
-                let in_water = ent.is_in_water(host).unwrap_or(false);
-                let swimming = ent.pose(host) == Some("swimming");
-                let on_ground = ent.on_ground(host).unwrap_or_else(|| vel[1].abs() < 0.08);
-                let under_water = is_swimming_or_submerged(
-                    host,
-                    ent,
-                    in_water,
-                    true,
-                    st.tick_count,
-                    st.local_under_water_until_tick,
-                );
+                let on_ground = ent.on_ground(host).unwrap_or_else(|| vel_f32[1].abs() < 0.08);
+                let in_water = entity_in_water(host, ent, captured);
                 let on_fire = st.tick_count <= st.local_on_fire_until_tick;
                 let level = ent.level(host);
                 let bpos = [pos[0].floor() as i32, pos[1].floor() as i32, pos[2].floor() as i32];
@@ -343,6 +522,20 @@ impl Hooks for CustomCapesMod {
                     .unwrap_or((false, 20.0));
                 let alive = health > 0.0;
 
+                let (visually_swimming, crouching, _, _, _) =
+                    resolve_player_pose(host, ent, gliding, captured, false);
+                let sprinting =
+                    entity_sprinting(host, ent, vel_f32, crouching, visually_swimming, gliding);
+                let under_water = entity_under_water(
+                    host,
+                    ent,
+                    in_water,
+                    visually_swimming,
+                    true,
+                    st.tick_count,
+                    st.local_under_water_until_tick,
+                );
+
                 let shape = CapeShape::from_index(st.config.shape as usize);
                 let mat = CapeMaterial::from_index(st.config.material as usize);
                 let motion_scale = f32::from(st.config.motion) / 100.0;
@@ -351,7 +544,7 @@ impl Hooks for CustomCapesMod {
                     st.tick_count,
                     0.05,
                     pos,
-                    [vel[0] as f32, vel[1] as f32, vel[2] as f32],
+                    vel_f32,
                     body_yaw,
                     head_yaw - body_yaw,
                     on_ground,
@@ -359,7 +552,7 @@ impl Hooks for CustomCapesMod {
                     crouching,
                     sprinting,
                     gliding,
-                    swimming,
+                    visually_swimming,
                     riding,
                     in_water,
                     under_water,
@@ -383,7 +576,10 @@ impl Hooks for CustomCapesMod {
             }
 
             if st.tick_count % 120 == 0 {
-                st.sims.prune_stale(st.tick_count);
+                let tick_now = st.tick_count;
+                st.sims.prune_stale(tick_now);
+                st.captured_render
+                    .retain(|_, v| tick_now.saturating_sub(v.tick_captured) <= 600);
             }
         });
     }
@@ -425,6 +621,12 @@ impl Hooks for CustomCapesMod {
                 None
             };
 
+            let captured = st
+                .captured_render
+                .get(&eid)
+                .copied()
+                .filter(|c| st.tick_count.saturating_sub(c.tick_captured) <= 2);
+
             let (
                 world_pos,
                 vel,
@@ -439,26 +641,15 @@ impl Hooks for CustomCapesMod {
                 gliding,
                 wearing_elytra,
                 wearing_chestplate,
+                spin_attack,
+                unscaled_height,
             ) = if let Some(ent) = host.entity(eid) {
                 let wp = ent.position(host).unwrap_or([0.0, 64.0, 0.0]);
                 let v = ent.velocity(host).unwrap_or([0.0; 3]);
-                let cr = ent.is_crouching(host).unwrap_or(false);
-                let sp = ent.is_sprinting(host).unwrap_or(false);
+                let vf = [v[0] as f32, v[1] as f32, v[2] as f32];
                 let rd = ent.is_passenger(host).unwrap_or(false);
-                let iw = ent.is_in_water(host).unwrap_or(false);
-                let pose = ent.pose(host);
-                let vs = pose == Some("swimming");
                 let inv = ent.is_invisible(host).unwrap_or(false);
                 let spec = ent.spectator(host).unwrap_or(false);
-                let hidden = inv || spec || pose == Some("sleeping");
-                let uw = is_swimming_or_submerged(
-                    host,
-                    ent,
-                    iw,
-                    event.who.local,
-                    st.tick_count,
-                    st.local_under_water_until_tick,
-                );
                 let of = if event.who.local {
                     st.tick_count <= st.local_on_fire_until_tick
                 } else {
@@ -481,9 +672,47 @@ impl Hooks for CustomCapesMod {
                         (is_gl, has_el, has_chest)
                     })
                     .unwrap_or((false, false, false));
-                (wp, [v[0] as f32, v[1] as f32, v[2] as f32], cr, sp, rd, iw, uw, vs, hidden, of, gl, el, chest)
+
+                let (vs, cr, sleeping, spin, height) =
+                    resolve_player_pose(host, ent, gl, captured, true);
+                let iw = entity_in_water(host, ent, captured);
+                let uw = entity_under_water(
+                    host,
+                    ent,
+                    iw,
+                    vs,
+                    event.who.local,
+                    st.tick_count,
+                    st.local_under_water_until_tick,
+                );
+                let sp = entity_sprinting(host, ent, vf, cr, vs, gl);
+                let hidden = inv || spec || sleeping;
+                (
+                    wp, vf, cr, sp, rd, iw, uw, vs, hidden, of, gl, el, chest, spin, height,
+                )
+            } else if let Some(c) = captured {
+                let (vs, cr, sleeping, spin, height) =
+                    pose_tuple_from_mod_pose(c.pose, c.bed_sleeping, false);
+                (
+                    [0.0; 3], [0.0; 3], cr, false, false, c.is_in_water,
+                    c.is_in_water && vs, vs, sleeping, false, false, false, false, spin, height,
+                )
             } else {
-                ([0.0; 3], [0.0; 3], false, false, false, false, false, false, false, false, false, false, false)
+                (
+                    [0.0; 3], [0.0; 3], false, false, false, false, false, false, false, false,
+                    false, false, false, false, 1.8,
+                )
+            };
+
+            let pose_info = RenderPoseInfo {
+                model_scale: captured.map_or(1.0, |c| c.scale),
+                is_upside_down: captured.is_some_and(|c| c.is_upside_down),
+                spin_attack,
+                gliding,
+                crouching,
+                death_time: captured.map_or(event.player.death_time as f32, |c| c.death_time),
+                age: event.player.age,
+                unscaled_height,
             };
 
             let shape = st.config.cape_shape();
@@ -571,6 +800,7 @@ impl Hooks for CustomCapesMod {
                 invisible_or_spectator,
                 wearing_elytra,
                 wearing_chestplate,
+                pose_info,
                 event.player.body_yaw,
                 world_pos,
                 &mut sim.trail,

@@ -15,6 +15,19 @@ use mod_api::{BlockEntityDrawContext, HumanoidPart, PosedParts, WorldDepth, Worl
 const PX: f32 = 1.0 / 16.0;
 const FULLBRIGHT: u32 = 0x00F0_00F0;
 
+/// Frame pose metadata matching Horizon's `base_transform_at` (`mobs/render.rs`) and `perspective.rs`.
+#[derive(Clone, Copy, Debug)]
+pub struct RenderPoseInfo {
+    pub model_scale: f32,
+    pub is_upside_down: bool,
+    pub spin_attack: bool,
+    pub gliding: bool,
+    pub crouching: bool,
+    pub death_time: f32,
+    pub age: f32,
+    pub unscaled_height: f32,
+}
+
 /// Draws an exact Vanilla Minecraft `10x16x1` pixel rigid cape box in body-attached cape space.
 ///
 /// Local space (`+X` = player's left, `+Y` = down, `+Z` = player's back) after pivoting at `[0, 0, 2*PX]`:
@@ -393,6 +406,7 @@ pub fn render_player_cape(
     invisible_or_spectator: bool,
     wearing_elytra: bool,
     wearing_chestplate: bool,
+    pose_info: RenderPoseInfo,
     body_yaw_deg: f32,
     world_pos: [f64; 3],
     trail: &mut CapeTrail,
@@ -418,21 +432,48 @@ pub fn render_player_cape(
 
     draw.push();
 
-    // Match Horizon's `base_transform_at` (`mobs/render.rs`) from `mob_pose(feet - camera, body_yaw)`:
+    // Match Horizon's `base_transform_at` (`mobs/render.rs:1087-1169`) from `mob_pose(feet - camera, body_yaw)`:
     let swim_amount = vanilla.swim_amount(partial);
-    if swim_amount > 0.001 {
+    if pose_info.model_scale.is_finite()
+        && pose_info.model_scale > 0.01
+        && (pose_info.model_scale - 1.0).abs() > 1e-3
+    {
+        draw.scale([pose_info.model_scale, pose_info.model_scale, pose_info.model_scale]);
+    }
+    draw.rotate_about([0.0, 1.0, 0.0], 180.0, [0.0, 0.0, 0.0]);
+    if pose_info.death_time > 0.0 {
+        let f = ((pose_info.death_time - 1.0) / 20.0 * 1.6)
+            .max(0.0)
+            .sqrt()
+            .min(1.0);
+        draw.rotate_about([0.0, 0.0, 1.0], f * 90.0, [0.0, 0.0, 0.0]);
+    } else if pose_info.spin_attack {
+        draw.rotate_about([1.0, 0.0, 0.0], -90.0 - pitch_deg, [0.0, 0.0, 0.0]);
+        draw.rotate_about([0.0, 1.0, 0.0], pose_info.age * -75.0, [0.0, 0.0, 0.0]);
+    } else if pose_info.is_upside_down {
+        draw.translate([0.0, pose_info.unscaled_height + 0.1, 0.0]);
+        draw.rotate_about([0.0, 0.0, 1.0], 180.0, [0.0, 0.0, 0.0]);
+    }
+
+    if pose_info.gliding {
+        if !pose_info.spin_attack {
+            let glide_scale = vanilla.fall_flying_scale(partial);
+            draw.rotate_about(
+                [1.0, 0.0, 0.0],
+                glide_scale * (-90.0 - pitch_deg),
+                [0.0, 0.0, 0.0],
+            );
+        }
+    } else if swim_amount > 0.001 {
         let target_deg = if in_water { -90.0 - pitch_deg } else { -90.0 };
-        draw.rotate_about([0.0, 1.0, 0.0], 180.0, [0.0, 0.0, 0.0]);
         draw.rotate_about([1.0, 0.0, 0.0], swim_amount * target_deg, [0.0, 0.0, 0.0]);
         if visually_swimming {
             draw.translate([0.0, -1.0, 0.3]);
         }
-        draw.scale([-1.0, -1.0, 1.0]);
-    } else {
-        // Equivalent to `Ry(180) * Scale(-1, -1, 1)` -> `+X` left, `+Y` down, `+Z` back.
-        draw.scale([1.0, -1.0, -1.0]);
     }
-    // `AvatarRenderer.scale(0.9375)` then `LivingEntityRenderer` `-1.501` Y shift to shoulder level.
+
+    // `Scale(-1, -1, 1)` + `AvatarRenderer.scale(0.9375)` + `LivingEntityRenderer` `-1.501` Y shift.
+    draw.scale([-1.0, -1.0, 1.0]);
     draw.scale([0.9375, 0.9375, 0.9375]);
     draw.translate([0.0, -1.501, 0.0]);
 
@@ -471,7 +512,8 @@ pub fn render_player_cape(
 
     if mode == CapePhysicsMode::Vanilla {
         let motion_scale = f32::from(cfg.motion) / 100.0;
-        let [flap, lean, lean2] = vanilla.cape_angles(partial, body_yaw_deg, motion_scale);
+        let [flap, lean, lean2] =
+            vanilla.cape_angles(partial, body_yaw_deg, motion_scale, pose_info.crouching);
         let alpha = (6.0 + lean * 0.5 + flap).clamp(0.0, 145.0);
         let beta = lean2 * 0.5;
 
@@ -572,8 +614,9 @@ pub fn render_player_cape(
         let back_z = -cy * 0.25;
         let right_x = cy * 0.30;
         let right_z = sy * 0.30;
-        let top_y = world_pos[1] + 1.40;
-        let bot_y = world_pos[1] + 0.48;
+        let swim = f64::from(swim_amount);
+        let top_y = world_pos[1] + 1.40 + (0.55 - 1.40) * swim;
+        let bot_y = world_pos[1] + 0.48 + (0.25 - 0.48) * swim;
         trail.push_if_fast(
             now_ms,
             speed,
