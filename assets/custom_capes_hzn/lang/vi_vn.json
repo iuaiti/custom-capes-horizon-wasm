@@ -1,15 +1,10 @@
 {
   "key.categories.custom_capes_hzn": "Custom Capes (WASM)",
   "key.custom_capes_hzn.wardrobe": "Mở Kho Áo Choàng",
-  "key.custom_capes_hzn.zoom": "Giữ để Zoom",
-  "key.custom_capes_hzn.photo_mode": "Bật/Tắt Photo Mode",
-  "key.custom_capes_hzn.waypoint_quick": "Thêm Nhanh Waypoint",
   "custom_capes_hzn.button.capes": "Áo Choàng",
   "custom_capes_hzn.title": "Kho Áo Choàng Custom Capes",
   "custom_capes_hzn.tab.wardrobe": "Kho Áo Choàng",
   "custom_capes_hzn.tab.style": "Dáng & Vật Lý",
-  "custom_capes_hzn.tab.utilities": "Tiện Ích",
-  "custom_capes_hzn.tab.waypoints": "Điểm Đánh Dấu",
   "custom_capes_hzn.setting.capes_enabled": "Bật Custom Capes",
   "custom_capes_hzn.setting.capes_enabled.tip": "Hiển thị áo choàng kiểu Vanilla hoặc mô phỏng vật lý 3D.",
   "custom_capes_hzn.setting.physics_mode": "Chế Độ Vật Lý Áo Choàng",
@@ -22,14 +17,5 @@
   "custom_capes_hzn.setting.enchanted": "Ánh Sáng Phù Phép",
   "custom_capes_hzn.setting.trail": "Vệt Chuyển Động",
   "custom_capes_hzn.setting.sounds": "Âm Thanh Vỗ Vải",
-  "custom_capes_hzn.setting.fx": "Hiệu Ứng Mưa, Ẩm & Lửa",
-  "custom_capes_hzn.setting.zoom_enabled": "Bật Zoom Mượt",
-  "custom_capes_hzn.setting.zoom_factor": "Độ Phóng Mặc Định",
-  "custom_capes_hzn.setting.crosshair_enabled": "Bật Tâm Ngắm Tùy Chỉnh",
-  "custom_capes_hzn.setting.crosshair_style": "Kiểu Tâm Ngắm",
-  "custom_capes_hzn.setting.waypoints_enabled": "Bật Waypoints",
-  "custom_capes_hzn.setting.block_outline_enabled": "Viền Block Tùy Chỉnh",
-  "custom_capes_hzn.setting.ore_highlights": "Đổi Màu Viền Quặng",
-  "custom_capes_hzn.setting.fire_height": "Chiều Cao Lửa Màn Hình %",
-  "custom_capes_hzn.setting.nametag_badge": "Huy Hiệu Tên Áo Choàng"
+  "custom_capes_hzn.setting.fx": "Hiệu Ứng Mưa, Ẩm & Lửa"
 }

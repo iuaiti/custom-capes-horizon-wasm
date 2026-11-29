@@ -1,4 +1,4 @@
-//! Custom Capes 4.1.0 ported to Horizon (`mod.wasm`, API 0.2, Horizon f1bb66f) with 100% clean-room assets.
+//! Custom Capes 1.0.0 for Horizon (`mod.wasm`, API 0.2, Horizon f1bb66f) with 100% clean-room assets.
 
 mod capes;
 mod commands;
@@ -6,7 +6,6 @@ mod config;
 mod gui;
 mod physics;
 mod render;
-mod utilities;
 
 use capes::loader::{
     CapeTextureBinding, DynamicCapeTextures, builtin_glow_sprite_name, builtin_runtime_sprites,
@@ -22,26 +21,14 @@ use physics::environment::RegisteredParticles;
 use physics::style::{CapeMaterial, CapeShape};
 use physics::{CapePhysicsMode, SimulationManager};
 use render::cape_renderer::{render_player_cape, submit_motion_trails};
-use utilities::block_outline::{PendingHighlight, submit_outline};
-use utilities::crosshair::draw_crosshair;
-use utilities::low_fire::{draw_fire_overlay, should_customize};
-use utilities::nametag_badge::format_badge_name;
-use utilities::photo_mode::PhotoModeState;
-use utilities::waypoints::{WAYPOINT_PALETTE, Waypoint, WaypointStore};
-use utilities::zoom::ZoomState;
 
-use mod_api::client::widgets::Outcome;
 use mod_api::{
-    BlockHighlightEvent, BlockScreenEffect, BlockScreenEffectDrawEvent, CalculatePlayerTurnEvent,
-    CameraPoseEvent, CameraRollEvent, ClientHost, ClientResourcesReloadedEvent, ClientSetupEvent,
+    BlockScreenEffect, ClientHost, ClientResourcesReloadedEvent, ClientSetupEvent,
     ClientTickPostEvent, ClientTickPreEvent, CommandEvent, EquipmentSlot,
-    ExtractBlockScreenEffectEvent, Flow, GuiLayerPostEvent, GuiLayerPreEvent, Hooks, HudMode,
-    InputKeyEvent, KeyAction, KeyRegistration, MouseScrollingEvent, RegisterClientCommandsEvent,
-    RegisterRuntimeSpritesEvent, Registrar, RegistrationContext, RenderNameTagEvent,
-    RenderPlayerPostEvent, ScreenCharTypedPreEvent, ScreenKeyPressedPreEvent,
-    ScreenMouseButtonPressedPreEvent, ScreenMouseButtonReleasedPreEvent,
-    ScreenMouseDraggedPreEvent, ScreenMouseScrolledPreEvent, ScreenRenderPostEvent,
-    SubmitCustomGeometryEvent, Zoom, ZoomEvent,
+    ExtractBlockScreenEffectEvent, Flow, Hooks, InputKeyEvent, KeyAction, KeyRegistration,
+    RegisterClientCommandsEvent, RegisterRuntimeSpritesEvent, Registrar, RegistrationContext,
+    RenderPlayerPostEvent, ScreenKeyPressedPreEvent, ScreenMouseButtonPressedPreEvent,
+    ScreenMouseScrolledPreEvent, ScreenRenderPostEvent, SubmitCustomGeometryEvent,
 };
 
 use std::collections::BTreeMap;
@@ -56,15 +43,10 @@ struct AppState {
     capes: BTreeMap<String, capes::CapeDefinition>,
     textures: DynamicCapeTextures,
     sims: SimulationManager,
-    waypoints: WaypointStore,
-    zoom: ZoomState,
-    photo: PhotoModeState,
     wardrobe: WardrobeScreenState,
     open_wardrobe_requested: bool,
     reload_capes_requested: bool,
     save_config_requested: bool,
-    save_waypoints_requested: bool,
-    pending_highlight: Option<PendingHighlight>,
 }
 
 impl Default for AppState {
@@ -78,15 +60,10 @@ impl Default for AppState {
             capes: BTreeMap::new(),
             textures: DynamicCapeTextures::default(),
             sims: SimulationManager::default(),
-            waypoints: WaypointStore::default(),
-            zoom: ZoomState::default(),
-            photo: PhotoModeState::default(),
             wardrobe: WardrobeScreenState::default(),
             open_wardrobe_requested: false,
             reload_capes_requested: false,
             save_config_requested: false,
-            save_waypoints_requested: false,
-            pending_highlight: None,
         }
     }
 }
@@ -129,7 +106,6 @@ fn ensure_loaded_and_sync_textures(host: &mut dyn ClientHost, st: &mut AppState)
         st.initialized = true;
         st.config = ModConfig::load_from_files(host.config_files());
         st.config.pull_host_settings(host);
-        st.waypoints.load_from_files(host.config_files());
         st.capes = scan_capes(host.data_files());
         if !st.capes.contains_key(&st.config.equipped_cape) {
             st.config.equipped_cape = "royal".to_owned();
@@ -148,12 +124,6 @@ fn ensure_loaded_and_sync_textures(host: &mut dyn ClientHost, st: &mut AppState)
         st.wardrobe.save_requested = false;
         st.config.save_to_files(host.config_files());
         st.config.push_host_settings(host);
-    }
-
-    if st.save_waypoints_requested || st.wardrobe.save_wp_requested {
-        st.save_waypoints_requested = false;
-        st.wardrobe.save_wp_requested = false;
-        st.waypoints.save_to_files(host.config_files());
     }
 }
 
@@ -278,21 +248,6 @@ impl Hooks for CustomCapesMod {
                 .label("key.custom_capes_hzn.wardrobe")
                 .category("key.categories.custom_capes_hzn"),
         );
-        r.register_key_mapping(
-            KeyRegistration::new("zoom", "key.keyboard.c")
-                .label("key.custom_capes_hzn.zoom")
-                .category("key.categories.custom_capes_hzn"),
-        );
-        r.register_key_mapping(
-            KeyRegistration::new("photo_mode", "key.keyboard.p")
-                .label("key.custom_capes_hzn.photo_mode")
-                .category("key.categories.custom_capes_hzn"),
-        );
-        r.register_key_mapping(
-            KeyRegistration::new("waypoint_quick", "key.keyboard.b")
-                .label("key.custom_capes_hzn.waypoint_quick")
-                .category("key.categories.custom_capes_hzn"),
-        );
 
         for spec in setting_specs() {
             let _ = r.register_setting(spec);
@@ -325,7 +280,6 @@ impl Hooks for CustomCapesMod {
         let want_close = with_state(|st| {
             st.tick_count = st.tick_count.wrapping_add(1);
             ensure_loaded_and_sync_textures(host, st);
-            st.photo.apply_pending_host_transitions(host, &st.config.photo_mode);
 
             if st.open_wardrobe_requested {
                 st.open_wardrobe_requested = false;
@@ -350,38 +304,11 @@ impl Hooks for CustomCapesMod {
         if !host.playing() {
             return;
         }
-        let now_ms = host.millis();
         with_state(|st| {
             st.config.pull_host_settings(host);
             sync_active_cape_textures(host, st);
 
-            // Step photo mode movement & quick bindings.
-            if let Some(cam) = host.camera() {
-                st.photo.tick_controls(host, cam.yaw, cam.pitch);
-            }
-
-            if host.consume_click(MOD_ID, "waypoint_quick") {
-                if let Some(player) = host.local_player() {
-                    let pos = player.entity().position(host).unwrap_or([0.0, 64.0, 0.0]);
-                    let dim = current_dimension_str(host).to_owned();
-                    let idx = st.waypoints.items.len() + 1;
-                    let col = WAYPOINT_PALETTE[idx % WAYPOINT_PALETTE.len()];
-                    st.waypoints.add(Waypoint {
-                        name: format!("Point {idx}"),
-                        x: pos[0],
-                        y: pos[1],
-                        z: pos[2],
-                        dimension: dim,
-                        rgb: col,
-                        visible: true,
-                        is_death: false,
-                        created_ms: now_ms,
-                    });
-                    st.save_waypoints_requested = true;
-                }
-            }
-
-            // Track local player simulation, particles, and auto death waypoints.
+            // Step local player cape physics simulation and emit ambient particles.
             if let Some(player) = host.local_player() {
                 let ent = player.entity();
                 let eid = ent.id();
@@ -415,15 +342,6 @@ impl Hooks for CustomCapesMod {
                     .map(|l| (l.is_gliding(host).unwrap_or(false), l.health(host).unwrap_or(20.0)))
                     .unwrap_or((false, 20.0));
                 let alive = health > 0.0;
-
-                st.waypoints.track_death_transition(
-                    health,
-                    pos,
-                    dim,
-                    now_ms,
-                    &st.config.waypoints,
-                    host.config_files(),
-                );
 
                 let shape = CapeShape::from_index(st.config.shape as usize);
                 let mat = CapeMaterial::from_index(st.config.material as usize);
@@ -662,105 +580,10 @@ impl Hooks for CustomCapesMod {
         });
     }
 
-    fn zoom(&self, host: &dyn ClientHost, _event: &mut ZoomEvent) -> Option<Zoom> {
-        let now_ms = host.millis();
+    fn submit_custom_geometry(&self, _host: &dyn ClientHost, event: &mut SubmitCustomGeometryEvent<'_>) {
         with_state(|st| {
-            let pz = st.photo.active_zoom_override();
-            st.zoom.sample_zoom(now_ms, &st.config.zoom, pz)
-        })
-    }
-
-    fn mouse_scrolling(&self, _host: &mut dyn ClientHost, event: &mut MouseScrollingEvent) -> Flow {
-        let handled = with_state(|st| {
-            if st.photo.on_scroll(event.scroll[1]) {
-                true
-            } else {
-                st.zoom.on_scroll(event.scroll[1], &st.config.zoom)
-            }
-        });
-        if handled { Flow::Cancel } else { Flow::Continue }
-    }
-
-    fn calculate_player_turn(&self, _host: &dyn ClientHost, event: &mut CalculatePlayerTurnEvent) {
-        with_state(|st| {
-            event.mouse_sensitivity *= st.zoom.turn_scale(&st.config.zoom);
-        });
-    }
-
-    fn camera_pose(&self, _host: &dyn ClientHost, event: &mut CameraPoseEvent<'_>) {
-        with_state(|st| {
-            if st.photo.active {
-                event.position[0] += st.photo.offset[0];
-                event.position[1] += st.photo.offset[1];
-                event.position[2] += st.photo.offset[2];
-                event.yaw += st.photo.yaw_offset;
-                event.pitch = (event.pitch + st.photo.pitch_offset).clamp(-89.0, 89.0);
-            }
-        });
-    }
-
-    fn camera_roll(&self, _host: &dyn ClientHost, event: &mut CameraRollEvent) {
-        with_state(|st| {
-            if st.photo.active {
-                event.roll = st.photo.roll_deg;
-            }
-        });
-    }
-
-    fn block_highlight(&self, _host: &dyn ClientHost, event: &mut BlockHighlightEvent) -> Flow {
-        with_state(|st| {
-            st.pending_highlight = Some(PendingHighlight {
-                pos: event.pos,
-                state: event.state,
-            });
-            if st.config.block_outline.enabled || st.config.block_outline.ore_highlights {
-                Flow::Cancel
-            } else {
-                Flow::Continue
-            }
-        })
-    }
-
-    fn submit_custom_geometry(&self, host: &dyn ClientHost, event: &mut SubmitCustomGeometryEvent<'_>) {
-        let dim_id = current_dimension_str(host);
-        with_state(|st| {
-            // 1. Custom block outline / ore highlights
-            let pending = st.pending_highlight.take();
-            submit_outline(host, event.draw, pending, &st.config.block_outline);
-
-            // 2. Waypoints in 3D world
-            st.waypoints.submit_world_markers(
-                event.draw,
-                event.view.camera,
-                dim_id,
-                event.view.game_time,
-                &st.config.waypoints,
-            );
-
-            // 3. Cape motion trails
             if st.config.capes_enabled && st.config.motion_trail {
                 submit_motion_trails(event.draw, st.sims.players.values().map(|s| &s.trail));
-            }
-        });
-    }
-
-    fn render_name_tag(&self, host: &dyn ClientHost, event: &mut RenderNameTagEvent<'_>) {
-        if event.kind != "minecraft:player" {
-            return;
-        }
-        let pname = host
-            .entity(event.entity_id)
-            .and_then(|e| e.name(host))
-            .unwrap_or_default();
-        let is_local = host
-            .local_player()
-            .is_some_and(|p| p.entity().id() == event.entity_id);
-        with_state(|st| {
-            if resolve_player_cape_id(&st.config, &pname, is_local).is_some() {
-                let current_text = event.text.as_deref().unwrap_or(&pname);
-                if let Some(decorated) = format_badge_name(current_text, &st.config.nametag_badge) {
-                    *event.text = Some(decorated);
-                }
             }
         });
     }
@@ -774,9 +597,6 @@ impl Hooks for CustomCapesMod {
             BlockScreenEffect::Fire => {
                 with_state(|st| {
                     st.local_on_fire_until_tick = st.tick_count.saturating_add(5);
-                    if should_customize(&st.config.low_fire) {
-                        event.custom_draw = true;
-                    }
                 });
             }
             BlockScreenEffect::Water => {
@@ -789,22 +609,6 @@ impl Hooks for CustomCapesMod {
         Flow::Continue
     }
 
-    fn block_screen_effect_draw(
-        &self,
-        _host: &dyn ClientHost,
-        event: &mut BlockScreenEffectDrawEvent<'_>,
-    ) {
-        if event.effect != BlockScreenEffect::Fire {
-            return;
-        }
-        with_state(|st| {
-            if should_customize(&st.config.low_fire) {
-                draw_fire_overlay(event.draw, &st.config.low_fire);
-                event.replace_vanilla = true;
-            }
-        });
-    }
-
     fn register_client_commands(
         &self,
         _host: &mut dyn ClientHost,
@@ -814,7 +618,6 @@ impl Hooks for CustomCapesMod {
     }
 
     fn command(&self, host: &mut dyn ClientHost, event: &mut CommandEvent<'_>) -> Flow {
-        let now_ms = host.millis();
         let mut actions = Vec::new();
         let handled = with_state(|st| {
             let cape_ids: Vec<String> = st.capes.keys().cloned().collect();
@@ -823,8 +626,6 @@ impl Hooks for CustomCapesMod {
                 event.command,
                 &mut st.config,
                 &cape_ids,
-                &mut st.waypoints,
-                now_ms,
                 &mut actions,
             );
             for act in actions {
@@ -832,40 +633,11 @@ impl Hooks for CustomCapesMod {
                     CommandAction::OpenWardrobe => st.open_wardrobe_requested = true,
                     CommandAction::ReloadCapes => st.reload_capes_requested = true,
                     CommandAction::SaveConfig => st.save_config_requested = true,
-                    CommandAction::SaveWaypoints => st.save_waypoints_requested = true,
-                    CommandAction::TogglePhotoMode => st.photo.request_toggle(&st.config.photo_mode),
                 }
             }
             h
         });
         if handled { Flow::Cancel } else { Flow::Continue }
-    }
-
-    fn gui_layer_pre(&self, host: &dyn ClientHost, event: &mut GuiLayerPreEvent<'_>) -> Flow {
-        if event.layer == "minecraft:crosshair" && host.hud_mode() == HudMode::AllVisible {
-            let cancel = with_state(|st| st.config.crosshair.enabled);
-            if cancel {
-                return Flow::Cancel;
-            }
-        }
-        Flow::Continue
-    }
-
-    fn gui_layer_post(&self, host: &dyn ClientHost, event: &mut GuiLayerPostEvent<'_>) {
-        if !host.playing() {
-            return;
-        }
-        with_state(|st| {
-            if event.layer == "minecraft:crosshair" && host.hud_mode() == HudMode::AllVisible {
-                draw_crosshair(&mut *event.draw, &st.config.crosshair);
-            }
-            if event.layer == "minecraft:hotbar" {
-                if host.hud_mode() == HudMode::AllVisible {
-                    st.waypoints.draw_hud(host, &mut *event.draw, &st.config.waypoints);
-                }
-                st.photo.draw_hud_overlay(&mut *event.draw, &st.config.photo_mode);
-            }
-        });
     }
 
     fn screen_render_post(&self, host: &dyn ClientHost, event: &mut ScreenRenderPostEvent<'_>) {
@@ -874,13 +646,10 @@ impl Hooks for CustomCapesMod {
             if host.mod_screen() == Some(SCREEN_ID) {
                 st.wardrobe.render(
                     &mut *event.draw,
-                    host,
                     event.screen.mouse,
                     &st.config,
                     &st.capes,
                     &st.textures,
-                    &st.waypoints,
-                    &st.photo,
                 );
             } else if sid == "paused" {
                 draw_quick_button(&mut *event.draw, PAUSE_BTN_RECT, event.screen.mouse);
@@ -895,27 +664,14 @@ impl Hooks for CustomCapesMod {
         host: &dyn ClientHost,
         event: &mut ScreenMouseButtonPressedPreEvent<'_>,
     ) -> Flow {
-        let now_ms = host.millis();
-        let dim = current_dimension_str(host);
-        let pos = host.local_player().and_then(|p| p.entity().position(host));
         let sid = event.screen.id;
         let mouse = event.screen.mouse;
         let btn = event.button;
-        let mods = event.modifiers;
 
         let cancel = with_state(|st| {
             if host.mod_screen() == Some(SCREEN_ID) {
-                let (handled, actions) = st.wardrobe.handle_mouse_press(host, mouse, btn, mods);
-                st.wardrobe.apply_actions(
-                    host,
-                    actions,
-                    &mut st.config,
-                    &mut st.waypoints,
-                    &mut st.photo,
-                    pos,
-                    dim,
-                    now_ms,
-                );
+                let (handled, actions) = st.wardrobe.handle_mouse_press(mouse, btn);
+                st.wardrobe.apply_actions(actions, &mut st.config);
                 return handled;
             }
             if btn == 0 && ((sid == "paused" && over(PAUSE_BTN_RECT, mouse)) || (sid == "title" && over(TITLE_BTN_RECT, mouse))) {
@@ -925,37 +681,6 @@ impl Hooks for CustomCapesMod {
             false
         });
         if cancel { Flow::Cancel } else { Flow::Continue }
-    }
-
-    fn screen_mouse_button_released_pre(
-        &self,
-        host: &dyn ClientHost,
-        event: &mut ScreenMouseButtonReleasedPreEvent<'_>,
-    ) -> Flow {
-        if host.mod_screen() != Some(SCREEN_ID) {
-            return Flow::Continue;
-        }
-        let handled = with_state(|st| {
-            st.wardrobe.wp_name_widgets.mouse_released(event.button).handled()
-        });
-        if handled { Flow::Cancel } else { Flow::Continue }
-    }
-
-    fn screen_mouse_dragged_pre(
-        &self,
-        host: &dyn ClientHost,
-        event: &mut ScreenMouseDraggedPreEvent<'_>,
-    ) -> Flow {
-        if host.mod_screen() != Some(SCREEN_ID) {
-            return Flow::Continue;
-        }
-        let handled = with_state(|st| {
-            st.wardrobe
-                .wp_name_widgets
-                .mouse_dragged(host, event.screen.mouse, event.button)
-                .handled()
-        });
-        if handled { Flow::Cancel } else { Flow::Continue }
     }
 
     fn screen_mouse_scrolled_pre(
@@ -978,68 +703,24 @@ impl Hooks for CustomCapesMod {
         if host.mod_screen() != Some(SCREEN_ID) {
             return Flow::Continue;
         }
-        let handled = with_state(|st| {
-            if event.key == "key.keyboard.escape" {
-                st.wardrobe.close_requested = true;
-                return true;
-            }
-            let out = st
-                .wardrobe
-                .wp_name_widgets
-                .key_pressed(host, event.key, event.modifiers);
-            if matches!(out, Outcome::Pressed(id) if id == st.wardrobe.close_btn) {
-                st.wardrobe.close_requested = true;
-                return true;
-            }
-            out.handled()
-        });
-        if handled { Flow::Cancel } else { Flow::Continue }
-    }
-
-    fn screen_char_typed_pre(
-        &self,
-        host: &dyn ClientHost,
-        event: &mut ScreenCharTypedPreEvent<'_>,
-    ) -> Flow {
-        if host.mod_screen() != Some(SCREEN_ID) {
-            return Flow::Continue;
+        if event.key == "key.keyboard.escape" {
+            with_state(|st| st.wardrobe.close_requested = true);
+            return Flow::Cancel;
         }
-        let handled = with_state(|st| st.wardrobe.wp_name_widgets.char_typed(host, event.c).handled());
-        if handled { Flow::Cancel } else { Flow::Continue }
+        Flow::Continue
     }
 
     fn input_key(&self, host: &mut dyn ClientHost, event: &mut InputKeyEvent<'_>) {
-        let zoom_key = host
-            .mod_key(MOD_ID, "zoom")
-            .map_or_else(|| "key.keyboard.c".to_owned(), |(k, _)| k);
+        if event.action != KeyAction::Press || !host.playing() || host.observed_screen_id().is_some() {
+            return;
+        }
         let wardrobe_key = host
             .mod_key(MOD_ID, "wardrobe")
             .map_or_else(|| "key.keyboard.k".to_owned(), |(k, _)| k);
-        let photo_key = host
-            .mod_key(MOD_ID, "photo_mode")
-            .map_or_else(|| "key.keyboard.p".to_owned(), |(k, _)| k);
 
-        let playing = host.playing() && host.observed_screen_id().is_none();
-
-        if event.key == zoom_key {
-            with_state(|st| match event.action {
-                KeyAction::Press => {
-                    if playing {
-                        st.zoom.set_holding(true, &st.config.zoom);
-                    }
-                }
-                KeyAction::Release => {
-                    st.zoom.set_holding(false, &st.config.zoom);
-                }
-                KeyAction::Repeat => {}
-            });
-        } else if event.action == KeyAction::Press && playing {
-            if event.key == wardrobe_key {
-                with_state(|st| st.wardrobe.reset_for_open());
-                host.mod_screen_open(SCREEN_ID);
-            } else if event.key == photo_key {
-                with_state(|st| st.photo.request_toggle(&st.config.photo_mode));
-            }
+        if event.key == wardrobe_key {
+            with_state(|st| st.wardrobe.reset_for_open());
+            host.mod_screen_open(SCREEN_ID);
         }
     }
 }

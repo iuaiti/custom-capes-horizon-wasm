@@ -1,4 +1,4 @@
-//! Persisted configuration (`config.json`, `waypoints.json`) and Horizon Settings registration sync.
+//! Persisted configuration (`config.json`) and Horizon Settings registration sync.
 
 use crate::physics::style::{CapeMaterial, CapeShape};
 use crate::physics::vanilla::CapePhysicsMode;
@@ -8,7 +8,6 @@ use std::collections::BTreeMap;
 
 pub const MOD_ID: &str = "custom_capes_hzn";
 pub const CONFIG_FILE: &str = "custom_capes_hzn/config.json";
-pub const WAYPOINTS_FILE: &str = "custom_capes_hzn/waypoints.json";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[repr(u8)]
@@ -61,185 +60,6 @@ impl ParticleEffectKind {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
-pub struct ZoomConfig {
-    pub enabled: bool,
-    pub default_factor: f32,
-    pub smooth: bool,
-    pub scroll_adjust: bool,
-    pub reduce_sensitivity: bool,
-}
-
-impl Default for ZoomConfig {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            default_factor: 4.0,
-            smooth: true,
-            scroll_adjust: true,
-            reduce_sensitivity: true,
-        }
-    }
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(default)]
-pub struct CrosshairConfig {
-    pub enabled: bool,
-    /// 0=Cross, 1=Dot, 2=Circle, 3=T, 4=X, 5=Square, 6=Arrow, 7=Diamond
-    pub style: u8,
-    pub size: u8,
-    pub gap: u8,
-    pub thickness: u8,
-    pub center_dot: bool,
-    pub outline: bool,
-    pub argb: u32,
-}
-
-impl Default for CrosshairConfig {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            style: 0,
-            size: 5,
-            gap: 2,
-            thickness: 1,
-            center_dot: true,
-            outline: true,
-            argb: 0xEEFF_FFFF,
-        }
-    }
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(default)]
-pub struct WaypointsConfig {
-    pub enabled: bool,
-    pub show_beams: bool,
-    pub show_compass: bool,
-    pub show_offscreen_arrows: bool,
-    pub auto_death_waypoint: bool,
-    pub max_distance: f32,
-}
-
-impl Default for WaypointsConfig {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            show_beams: true,
-            show_compass: true,
-            show_offscreen_arrows: true,
-            auto_death_waypoint: true,
-            max_distance: 2048.0,
-        }
-    }
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(default)]
-pub struct BlockOutlineConfig {
-    pub enabled: bool,
-    pub rgb: u32,
-    pub alpha: u8,
-    pub thickness: f32,
-    pub fill: bool,
-    pub fill_argb: u32,
-    pub ore_highlights: bool,
-    /// 11 ore colors (`coal, iron, copper, gold, redstone, lapis, diamond, emerald, quartz, debris, other`), RGB.
-    pub ore_colors: [u32; 11],
-}
-
-pub const DEFAULT_ORE_COLORS: [u32; 11] = [
-    0x3A3A3A, // coal
-    0xD8AF93, // iron
-    0xE0735A, // copper
-    0xFCEE4B, // gold
-    0xFF2020, // redstone
-    0x2D5F98, // lapis
-    0x4AEED9, // diamond
-    0x17DD62, // emerald
-    0xEDE6FA, // quartz
-    0x8A5D4A, // ancient debris
-    0xFF6700, // other ores
-];
-
-impl Default for BlockOutlineConfig {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            rgb: 0x00FFCC,
-            alpha: 210,
-            thickness: 2.0,
-            fill: false,
-            fill_argb: 0x3400_FFCC,
-            ore_highlights: false,
-            ore_colors: DEFAULT_ORE_COLORS,
-        }
-    }
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(default)]
-pub struct LowFireConfig {
-    /// 0..=100 percentage height (`100` = vanilla).
-    pub fire_height: u8,
-    /// 0=Vanilla flame, 1=Soul fire, 2=Solid tint color
-    pub mode: u8,
-    pub rgb: u32,
-    pub alpha: u8,
-}
-
-impl Default for LowFireConfig {
-    fn default() -> Self {
-        Self {
-            fire_height: 55,
-            mode: 0,
-            rgb: 0x3F8AFF,
-            alpha: 230,
-        }
-    }
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(default)]
-pub struct PhotoModeConfig {
-    pub hide_hud: bool,
-    pub grid_rule_of_thirds: bool,
-    /// 0=None, 1=Warm, 2=Cool, 3=Dusk, 4=Vintage
-    pub filter: u8,
-    pub default_roll_deg: f32,
-}
-
-impl Default for PhotoModeConfig {
-    fn default() -> Self {
-        Self {
-            hide_hud: true,
-            grid_rule_of_thirds: true,
-            filter: 0,
-            default_roll_deg: 0.0,
-        }
-    }
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(default)]
-pub struct NametagBadgeConfig {
-    pub enabled: bool,
-    pub badge: String,
-    pub rgb: u32,
-}
-
-impl Default for NametagBadgeConfig {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            badge: "✦".to_owned(),
-            rgb: 0xFFD25A,
-        }
-    }
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(default)]
 pub struct ModConfig {
     pub capes_enabled: bool,
     pub equipped_cape: String,
@@ -257,13 +77,6 @@ pub struct ModConfig {
     pub cape_fx: bool,
     pub wear_tear: u8,
     pub player_capes: BTreeMap<String, String>,
-    pub zoom: ZoomConfig,
-    pub crosshair: CrosshairConfig,
-    pub waypoints: WaypointsConfig,
-    pub block_outline: BlockOutlineConfig,
-    pub low_fire: LowFireConfig,
-    pub photo_mode: PhotoModeConfig,
-    pub nametag_badge: NametagBadgeConfig,
 }
 
 impl Default for ModConfig {
@@ -284,13 +97,6 @@ impl Default for ModConfig {
             cape_fx: true,
             wear_tear: 0,
             player_capes: BTreeMap::new(),
-            zoom: ZoomConfig::default(),
-            crosshair: CrosshairConfig::default(),
-            waypoints: WaypointsConfig::default(),
-            block_outline: BlockOutlineConfig::default(),
-            low_fire: LowFireConfig::default(),
-            photo_mode: PhotoModeConfig::default(),
-            nametag_badge: NametagBadgeConfig::default(),
         }
     }
 }
@@ -303,20 +109,6 @@ impl ModConfig {
         self.motion = self.motion.min(100);
         self.particle_effect = self.particle_effect.min(9);
         self.wear_tear = self.wear_tear.min(100);
-        self.zoom.default_factor = self.zoom.default_factor.clamp(1.5, 50.0);
-        self.crosshair.style = self.crosshair.style.min(7);
-        self.crosshair.size = self.crosshair.size.clamp(1, 10);
-        self.crosshair.gap = self.crosshair.gap.min(8);
-        self.crosshair.thickness = self.crosshair.thickness.clamp(1, 4);
-        self.waypoints.max_distance = self.waypoints.max_distance.clamp(64.0, 16384.0);
-        self.block_outline.rgb &= 0x00FF_FFFF;
-        self.block_outline.thickness = self.block_outline.thickness.clamp(1.0, 5.0);
-        self.low_fire.fire_height = self.low_fire.fire_height.min(100);
-        self.low_fire.mode = self.low_fire.mode.min(2);
-        self.low_fire.rgb &= 0x00FF_FFFF;
-        self.photo_mode.filter = self.photo_mode.filter.min(4);
-        self.photo_mode.default_roll_deg = self.photo_mode.default_roll_deg.clamp(-30.0, 30.0);
-        self.nametag_badge.rgb &= 0x00FF_FFFF;
         if self.equipped_cape.trim().is_empty() {
             self.equipped_cape = "royal".to_owned();
         }
@@ -398,36 +190,6 @@ impl ModConfig {
         if let Some(v) = host.setting_bool("fx") {
             self.cape_fx = v;
         }
-        if let Some(v) = host.setting_bool("zoom_enabled") {
-            self.zoom.enabled = v;
-        }
-        if let Some(v) = host.setting_f64("zoom_factor") {
-            self.zoom.default_factor = (v as f32).clamp(1.5, 50.0);
-        }
-        if let Some(v) = host.setting_bool("crosshair_enabled") {
-            self.crosshair.enabled = v;
-        }
-        if let Some(v) = host.setting_choice("crosshair_style") {
-            self.crosshair.style = v.min(7) as u8;
-        }
-        if let Some(v) = host.setting_bool("waypoints_enabled") {
-            self.waypoints.enabled = v;
-        }
-        if let Some(v) = host.setting_bool("block_outline_enabled") {
-            self.block_outline.enabled = v;
-        }
-        if let Some(v) = host.setting_bool("ore_highlights") {
-            self.block_outline.ore_highlights = v;
-        }
-        if let Some(v) = host.setting_color("block_outline_color") {
-            self.block_outline.rgb = v & 0x00FF_FFFF;
-        }
-        if let Some(v) = host.setting_f64("fire_height") {
-            self.low_fire.fire_height = v.round().clamp(0.0, 100.0) as u8;
-        }
-        if let Some(v) = host.setting_bool("nametag_badge") {
-            self.nametag_badge.enabled = v;
-        }
         self.clamp();
     }
 
@@ -443,16 +205,6 @@ impl ModConfig {
         host.set_setting(MOD_ID, "trail", if self.motion_trail { "true" } else { "false" });
         host.set_setting(MOD_ID, "sounds", if self.cape_sounds { "true" } else { "false" });
         host.set_setting(MOD_ID, "fx", if self.cape_fx { "true" } else { "false" });
-        host.set_setting(MOD_ID, "zoom_enabled", if self.zoom.enabled { "true" } else { "false" });
-        host.set_setting(MOD_ID, "zoom_factor", &format!("{:.1}", self.zoom.default_factor));
-        host.set_setting(MOD_ID, "crosshair_enabled", if self.crosshair.enabled { "true" } else { "false" });
-        host.set_setting(MOD_ID, "crosshair_style", &self.crosshair.style.to_string());
-        host.set_setting(MOD_ID, "waypoints_enabled", if self.waypoints.enabled { "true" } else { "false" });
-        host.set_setting(MOD_ID, "block_outline_enabled", if self.block_outline.enabled { "true" } else { "false" });
-        host.set_setting(MOD_ID, "ore_highlights", if self.block_outline.ore_highlights { "true" } else { "false" });
-        host.set_setting(MOD_ID, "block_outline_color", &format!("#{:06x}", self.block_outline.rgb & 0x00FF_FFFF));
-        host.set_setting(MOD_ID, "fire_height", &self.low_fire.fire_height.to_string());
-        host.set_setting(MOD_ID, "nametag_badge", if self.nametag_badge.enabled { "true" } else { "false" });
     }
 }
 
@@ -491,21 +243,6 @@ pub fn setting_specs() -> Vec<SettingSpec> {
         SettingSpec::toggle("trail", "custom_capes_hzn.setting.trail", false),
         SettingSpec::toggle("sounds", "custom_capes_hzn.setting.sounds", true),
         SettingSpec::toggle("fx", "custom_capes_hzn.setting.fx", true),
-        SettingSpec::toggle("zoom_enabled", "custom_capes_hzn.setting.zoom_enabled", true),
-        SettingSpec::range("zoom_factor", "custom_capes_hzn.setting.zoom_factor", 1.5, 50.0, 0.5, 4.0),
-        SettingSpec::toggle("crosshair_enabled", "custom_capes_hzn.setting.crosshair_enabled", false),
-        SettingSpec::choice(
-            "crosshair_style",
-            "custom_capes_hzn.setting.crosshair_style",
-            ["Cross", "Dot", "Circle", "T", "X", "Square", "Arrow", "Diamond"],
-            0,
-        ),
-        SettingSpec::toggle("waypoints_enabled", "custom_capes_hzn.setting.waypoints_enabled", true),
-        SettingSpec::toggle("block_outline_enabled", "custom_capes_hzn.setting.block_outline_enabled", false),
-        SettingSpec::toggle("ore_highlights", "custom_capes_hzn.setting.ore_highlights", false),
-        SettingSpec::color("block_outline_color", "Outline Color", 0x00FFCC),
-        SettingSpec::range("fire_height", "custom_capes_hzn.setting.fire_height", 0.0, 100.0, 5.0, 55.0),
-        SettingSpec::toggle("nametag_badge", "custom_capes_hzn.setting.nametag_badge", true),
     ]
 }
 
@@ -524,22 +261,27 @@ mod tests {
     fn config_round_trip_and_clamp() {
         let mut cfg = ModConfig::default();
         cfg.shape = 99;
-        cfg.low_fire.fire_height = 250;
-        cfg.zoom.default_factor = 120.0;
+        cfg.motion = 200;
+        cfg.wear_tear = 250;
+        cfg.physics_mode = 9;
         cfg.clamp();
         assert_eq!(cfg.shape, 5);
-        assert_eq!(cfg.low_fire.fire_height, 100);
-        assert_eq!(cfg.zoom.default_factor, 50.0);
+        assert_eq!(cfg.motion, 100);
+        assert_eq!(cfg.wear_tear, 100);
+        assert_eq!(cfg.physics_mode, 2);
 
         let json = serde_json::to_vec(&cfg).unwrap();
         let parsed: ModConfig = serde_json::from_slice(&json).unwrap();
         assert_eq!(parsed.equipped_cape, "royal");
         assert_eq!(parsed.shape, 5);
+        assert_eq!(parsed.motion, 100);
+        assert_eq!(parsed.wear_tear, 100);
+        assert_eq!(parsed.physics_mode, 2);
     }
 
     #[test]
     fn legacy_cloth_config_defaults_to_vanilla_physics() {
-        let legacy_json = br#"{"equipped_cape":"royal","cloth_physics":true,"elytra_cape_wings":true}"#;
+        let legacy_json = br#"{"equipped_cape":"royal","cloth_physics":true,"elytra_cape_wings":true,"zoom":{"enabled":true},"waypoints":{"enabled":true}}"#;
         let parsed: ModConfig = serde_json::from_slice(legacy_json).unwrap();
         assert_eq!(parsed.physics_mode(), CapePhysicsMode::Vanilla);
         assert_eq!(parsed.physics_mode, 0);
