@@ -1,6 +1,6 @@
 # Custom Capes (Horizon WASM)
 
-Clean-room **WebAssembly (`mod.wasm`)** **Custom Capes `1.0.1`** mod for **Horizon** (`api = "0.2"`, Minecraft Java 26.3), built against [`rdbtCVS/horizon`](https://github.com/rdbtCVS/horizon). Runs completely sandboxed in `mod.wasm` with no native binaries, native mixins, or unsafe native trust prompts.
+Clean-room **WebAssembly (`mod.wasm`)** **Custom Capes `1.0.2`** mod for **Horizon** (`api = "0.2"`, Minecraft Java 26.3), built against [`rdbtCVS/horizon`](https://github.com/rdbtCVS/horizon). Runs completely sandboxed in `mod.wasm` with no native binaries, native mixins, or unsafe native trust prompts.
 
 ---
 

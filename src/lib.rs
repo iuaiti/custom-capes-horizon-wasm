@@ -1,4 +1,4 @@
-//! Custom Capes 1.0.1 for Horizon (`mod.wasm`, API 0.2, Horizon f1bb66f) with 100% clean-room assets.
+//! Custom Capes 1.0.2 for Horizon (`mod.wasm`, API 0.2, Horizon f1bb66f) with 100% clean-room assets.
 
 mod capes;
 mod commands;
@@ -24,15 +24,16 @@ use render::cape_renderer::{RenderPoseInfo, render_player_cape, submit_motion_tr
 
 use mod_api::{
     BlockEntityDrawContext, BlockScreenEffect, ClientHost, ClientResourcesReloadedEvent,
-    ClientSetupEvent, ClientTickPostEvent, ClientTickPreEvent, CommandEvent, EntityRef,
-    EntityRenderLayer, EntityRenderState, EquipmentSlot, ExtractBlockScreenEffectEvent, Flow,
-    Hooks, InputKeyEvent, KeyAction, KeyRegistration, LayerTarget, PlayerModel, Pose, PosedParts,
-    RegisterClientCommandsEvent, RegisterEntityLayersEvent, RegisterRuntimeSpritesEvent,
-    Registrar, RegistrationContext, RenderPlayerPostEvent, ScreenKeyPressedPreEvent,
-    ScreenMouseButtonPressedPreEvent, ScreenMouseScrolledPreEvent, ScreenRenderPostEvent,
-    SubmitCustomGeometryEvent,
+    ClientSetupEvent, ClientTickPostEvent, ClientTickPreEvent, CommandEvent, DimensionKey,
+    EntityRef, EntityRenderLayer, EntityRenderState, EquipmentSlot, ExtractBlockScreenEffectEvent,
+    Flow, Hooks, InputKeyEvent, KeyAction, KeyRegistration, LayerTarget, LevelRef, PlayerModel,
+    Pose, PosedParts, RegisterClientCommandsEvent, RegisterEntityLayersEvent,
+    RegisterRuntimeSpritesEvent, Registrar, RegistrationContext, RenderPlayerPostEvent,
+    ScreenKeyPressedPreEvent, ScreenMouseButtonPressedPreEvent, ScreenMouseScrolledPreEvent,
+    ScreenRenderPostEvent, SubmitCustomGeometryEvent,
 };
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
@@ -141,10 +142,26 @@ fn resolve_player_cape_id<'a>(cfg: &'a ModConfig, player_name: &str, local: bool
     }
 }
 
-fn current_dimension_str(host: &dyn ClientHost) -> &'static str {
-    host.local_player()
-        .and_then(|p| p.entity().level(host))
-        .map_or("minecraft:overworld", |l| l.dimension_id())
+fn level_dimension_id(host: &dyn ClientHost, level: Option<LevelRef>) -> Cow<'static, str> {
+    let Some(level) = level else {
+        return Cow::Borrowed("minecraft:overworld");
+    };
+    let key = level.dimension();
+    if key == DimensionKey::OVERWORLD {
+        Cow::Borrowed("minecraft:overworld")
+    } else if key == DimensionKey::NETHER {
+        Cow::Borrowed("minecraft:the_nether")
+    } else if key == DimensionKey::END {
+        Cow::Borrowed("minecraft:the_end")
+    } else {
+        key.id(host)
+            .map_or(Cow::Borrowed("minecraft:overworld"), Cow::Owned)
+    }
+}
+
+fn current_dimension_str(host: &dyn ClientHost) -> Cow<'static, str> {
+    let level = host.local_player().and_then(|p| p.entity().level(host));
+    level_dimension_id(host, level)
 }
 
 fn ensure_loaded_and_sync_textures(host: &mut dyn ClientHost, st: &mut AppState) {
@@ -514,7 +531,7 @@ impl Hooks for CustomCapesMod {
                 let bpos = [pos[0].floor() as i32, pos[1].floor() as i32, pos[2].floor() as i32];
                 let in_rain = level.and_then(|l| l.is_raining_at(host, bpos)).unwrap_or(false);
                 let thundering = level.and_then(|l| l.is_thundering(host)).unwrap_or(false);
-                let dim = level.map_or("minecraft:overworld", |l| l.dimension_id());
+                let dim = level_dimension_id(host, level);
 
                 let (gliding, health) = host
                     .living(ent)
@@ -559,7 +576,7 @@ impl Hooks for CustomCapesMod {
                     in_rain,
                     thundering,
                     on_fire,
-                    dim,
+                    &dim,
                     shape,
                     mat,
                     motion_scale,
@@ -764,7 +781,7 @@ impl Hooks for CustomCapesMod {
                     false,
                     false,
                     on_fire,
-                    dim,
+                    &dim,
                     shape,
                     mat,
                     motion_scale,
