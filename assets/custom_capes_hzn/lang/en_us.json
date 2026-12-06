@@ -17,5 +17,6 @@
   "custom_capes_hzn.setting.enchanted": "Enchanted Glint",
   "custom_capes_hzn.setting.trail": "Motion Trail",
   "custom_capes_hzn.setting.sounds": "Cape Rustle Sounds",
-  "custom_capes_hzn.setting.fx": "Rain, Wetness & Fire FX"
+  "custom_capes_hzn.setting.fx": "Rain, Wetness & Fire FX",
+  "custom_capes_hzn.setting.wear_tear": "Wear & Tear %"
 }

@@ -4,12 +4,15 @@ use super::builtin::{BUILTIN_CAPES, generate_builtin_cape};
 use super::{CapeDefinition, CapeOrigin, CapeState};
 use mod_api::{ClientHost, ConfigEntryKind, ConfigFiles, ConfigPath, Identifier, RuntimeSprite, TextureAtlas};
 use png::Transformations;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io::Cursor;
 
 /// Max side length per decoded/uploaded local cape texture so it fits cleanly inside the composite `mod_image` quadrant.
 pub const MAX_CAPE_WIDTH: u32 = 256;
 pub const MAX_CAPE_HEIGHT: u32 = 128;
+pub const MAX_CAPE_FILE_BYTES: u64 = 8 * 1024 * 1024;
+pub const MAX_GIF_PIXELS: u32 = 1024 * 1024;
+pub const MAX_GIF_FRAMES: usize = 48;
 
 /// Horizon's built-in dynamic atlas slot (`1024x1024`) patched via `ClientHost::mod_image`.
 pub const MOD_IMAGE_SPRITE: &str = "horizon/modimage";
@@ -89,10 +92,20 @@ impl CapePixels {
     }
 }
 
-/// Downscale nearest-neighbor so dimensions stay `<= max_w x max_h` while keeping aspect ratio.
-pub fn downscale_rgba(width: u32, height: u32, rgba: Vec<u8>, max_w: u32, max_h: u32) -> DecodedImage {
+/// Downscales nearest-neighbor from a slice so dimensions stay `<= max_w x max_h` without cloning oversized sources.
+pub fn downscale_rgba_slice(
+    width: u32,
+    height: u32,
+    rgba: &[u8],
+    max_w: u32,
+    max_h: u32,
+) -> DecodedImage {
     if width <= max_w && height <= max_h {
-        return DecodedImage { width, height, rgba };
+        return DecodedImage {
+            width,
+            height,
+            rgba: rgba.to_vec(),
+        };
     }
     let scale = (max_w as f32 / width.max(1) as f32).min(max_h as f32 / height.max(1) as f32);
     let nw = ((width as f32 * scale).round() as u32).max(1);
@@ -112,7 +125,15 @@ pub fn downscale_rgba(width: u32, height: u32, rgba: Vec<u8>, max_w: u32, max_h:
     DecodedImage { width: nw, height: nh, rgba: out }
 }
 
-/// Encodes an RGBA8 image into uncompressed/deflated PNG bytes for `RuntimeSprite`.
+/// Downscale nearest-neighbor so dimensions stay `<= max_w x max_h` while keeping aspect ratio.
+pub fn downscale_rgba(width: u32, height: u32, rgba: Vec<u8>, max_w: u32, max_h: u32) -> DecodedImage {
+    if width <= max_w && height <= max_h {
+        return DecodedImage { width, height, rgba };
+    }
+    downscale_rgba_slice(width, height, &rgba, max_w, max_h)
+}
+
+/// Encodes an RGBA8 image into fast PNG bytes for `RuntimeSprite`.
 pub fn encode_png_rgba(width: u32, height: u32, rgba: &[u8]) -> Option<Vec<u8>> {
     if width == 0 || height == 0 || rgba.len() != (width * height * 4) as usize {
         return None;
@@ -121,6 +142,8 @@ pub fn encode_png_rgba(width: u32, height: u32, rgba: &[u8]) -> Option<Vec<u8>> 
     let mut encoder = png::Encoder::new(&mut out, width, height);
     encoder.set_color(png::ColorType::Rgba);
     encoder.set_depth(png::BitDepth::Eight);
+    encoder.set_compression(png::Compression::Fast);
+    encoder.set_filter(png::FilterType::NoFilter);
     let mut writer = encoder.write_header().ok()?;
     writer.write_image_data(rgba).ok()?;
     drop(writer);
@@ -240,13 +263,17 @@ pub fn decode_png(bytes: &[u8]) -> Result<DecodedImage, String> {
     Ok(downscale_rgba(info.width, info.height, rgba, MAX_CAPE_WIDTH, MAX_CAPE_HEIGHT))
 }
 
-pub fn decode_gif(bytes: &[u8]) -> Result<CapePixels, String> {
+pub fn decode_gif_budgeted(
+    bytes: &[u8],
+    deadline_ms: Option<u64>,
+    now_ms: impl Fn() -> u64,
+) -> Result<CapePixels, String> {
     let mut opts = gif::DecodeOptions::new();
     opts.set_color_output(gif::ColorOutput::RGBA);
     let mut decoder = opts.read_info(Cursor::new(bytes)).map_err(|e| format!("gif header: {e}"))?;
     let cw = u32::from(decoder.width()).max(1);
     let ch = u32::from(decoder.height()).max(1);
-    if cw.saturating_mul(ch) > 4096 * 4096 {
+    if cw.saturating_mul(ch) > MAX_GIF_PIXELS {
         return Err("gif dimensions exceed guard".to_owned());
     }
 
@@ -256,8 +283,6 @@ pub fn decode_gif(bytes: &[u8]) -> Result<CapePixels, String> {
     let mut out_w = cw.min(MAX_CAPE_WIDTH);
     let mut out_h = ch.min(MAX_CAPE_HEIGHT);
 
-    // Cap decoded byte footprint for animated GIFs.
-    const MAX_FRAMES: usize = 60;
     while let Some(frame) = decoder.read_next_frame().map_err(|e| format!("gif frame: {e}"))? {
         let prev_canvas = if frame.dispose == gif::DisposalMethod::Previous {
             Some(canvas.clone())
@@ -291,7 +316,7 @@ pub fn decode_gif(bytes: &[u8]) -> Result<CapePixels, String> {
             }
         }
 
-        let scaled = downscale_rgba(cw, ch, canvas.clone(), MAX_CAPE_WIDTH, MAX_CAPE_HEIGHT);
+        let scaled = downscale_rgba_slice(cw, ch, &canvas, MAX_CAPE_WIDTH, MAX_CAPE_HEIGHT);
         out_w = scaled.width;
         out_h = scaled.height;
         frames_out.push(scaled.rgba);
@@ -325,8 +350,13 @@ pub fn decode_gif(bytes: &[u8]) -> Result<CapePixels, String> {
             _ => {}
         }
 
-        if frames_out.len() >= MAX_FRAMES {
+        if frames_out.len() >= MAX_GIF_FRAMES {
             break;
+        }
+        if let Some(dl) = deadline_ms {
+            if !frames_out.is_empty() && now_ms() >= dl {
+                break;
+            }
         }
     }
 
@@ -348,10 +378,20 @@ pub fn decode_gif(bytes: &[u8]) -> Result<CapePixels, String> {
     }))
 }
 
-fn decode_image_auto(filename: &str, bytes: &[u8]) -> Result<CapePixels, String> {
+#[cfg(test)]
+pub fn decode_gif(bytes: &[u8]) -> Result<CapePixels, String> {
+    decode_gif_budgeted(bytes, None, || 0)
+}
+
+fn decode_image_auto_budgeted(
+    filename: &str,
+    bytes: &[u8],
+    deadline_ms: Option<u64>,
+    now_ms: impl Fn() -> u64,
+) -> Result<CapePixels, String> {
     let lower = filename.to_ascii_lowercase();
     if lower.ends_with(".gif") || bytes.starts_with(b"GIF8") {
-        decode_gif(bytes)
+        decode_gif_budgeted(bytes, deadline_ms, now_ms)
     } else {
         decode_png(bytes).map(CapePixels::Still)
     }
@@ -388,10 +428,81 @@ fn prettify_name(id: &str) -> String {
         .join(" ")
 }
 
-/// Scans `capes/` inside `host.data_files()` and combines with clean-room built-in capes.
-pub fn scan_capes(files: &dyn ConfigFiles) -> BTreeMap<String, CapeDefinition> {
-    let mut map = BTreeMap::new();
+const COMPANION_SUFFIXES: [(&str, Option<CapeState>); 6] = [
+    ("_glow", None),
+    ("_sneak", Some(CapeState::Sneak)),
+    ("_sprint", Some(CapeState::Sprint)),
+    ("_glide", Some(CapeState::Glide)),
+    ("_swim", Some(CapeState::Swim)),
+    ("_hurt", Some(CapeState::Hurt)),
+];
 
+fn split_companion_suffix(key: &str) -> Option<(&str, &'static str, Option<CapeState>)> {
+    for &(suf, st) in &COMPANION_SUFFIXES {
+        if let Some(base) = key.strip_suffix(suf) {
+            if !base.is_empty() {
+                return Some((base, suf, st));
+            }
+        }
+    }
+    None
+}
+
+fn should_accept_cape_entry(name: &str, kind: ConfigEntryKind, len: u64) -> bool {
+    if kind != ConfigEntryKind::File || len > MAX_CAPE_FILE_BYTES {
+        return false;
+    }
+    let lower = name.to_ascii_lowercase();
+    lower.ends_with(".png") || lower.ends_with(".gif")
+}
+
+fn order_scan_queue(collected: Vec<String>, priority_ids: &[String]) -> VecDeque<String> {
+    let mut prio_main = Vec::new();
+    let mut prio_comp = Vec::new();
+    let mut other_main = Vec::new();
+    let mut other_comp = Vec::new();
+
+    for name in collected {
+        let Some(stem) = name.get(..name.len().saturating_sub(4)) else {
+            continue;
+        };
+        let key = sanitize_id(stem);
+        let (base, is_comp) = split_companion_suffix(&key).map_or((key.as_str(), false), |(b, _, _)| (b, true));
+        let is_prio = priority_ids.iter().any(|p| p == base);
+        match (is_prio, is_comp) {
+            (true, false) => prio_main.push(name),
+            (true, true) => prio_comp.push(name),
+            (false, false) => other_main.push(name),
+            (false, true) => other_comp.push(name),
+        }
+    }
+
+    let mut queue = VecDeque::with_capacity(
+        prio_main.len() + prio_comp.len() + other_main.len() + other_comp.len(),
+    );
+    queue.extend(prio_main);
+    queue.extend(prio_comp);
+    queue.extend(other_main);
+    queue.extend(other_comp);
+    queue
+}
+
+fn attach_companion_pixels(def: &mut CapeDefinition, state: Option<CapeState>, pixels: CapePixels) {
+    if let Some(st) = state {
+        def.states[st.index()] = Some(pixels);
+    } else {
+        let (rgba, w, h) = pixels.frame_at(0);
+        def.glow = Some(DecodedImage {
+            width: w,
+            height: h,
+            rgba: rgba.to_vec(),
+        });
+    }
+}
+
+/// Builds the map of clean-room built-in capes.
+pub fn builtin_capes_map() -> BTreeMap<String, CapeDefinition> {
+    let mut map = BTreeMap::new();
     for b in BUILTIN_CAPES {
         let (rgba, glow_rgba) = generate_builtin_cape(b.id);
         let main = CapePixels::Still(DecodedImage {
@@ -417,105 +528,198 @@ pub fn scan_capes(files: &dyn ConfigFiles) -> BTreeMap<String, CapeDefinition> {
             },
         );
     }
+    map
+}
 
-    let Ok(folder) = ConfigPath::new("capes") else {
-        return map;
-    };
-    let mut entries = Vec::new();
-    let mut after: Option<String> = None;
-    loop {
-        match files.list(&folder, after.as_deref(), 256) {
-            Ok(page) if !page.is_empty() => {
-                after = page.last().map(|e| e.name.clone());
-                for entry in page {
-                    if entry.stat.kind == ConfigEntryKind::File {
-                        entries.push(entry.name);
-                    }
-                }
-                if entries.len() >= 512 {
-                    break;
-                }
-            }
-            _ => break,
-        }
+#[derive(Debug, Default)]
+enum ScanPhase {
+    #[default]
+    Idle,
+    Listing {
+        after: Option<String>,
+        pages: u8,
+        collected: Vec<String>,
+        priority: Vec<String>,
+    },
+    Decoding {
+        queue: VecDeque<String>,
+        pending_companions: HashMap<String, HashMap<&'static str, CapePixels>>,
+    },
+}
+
+/// Incremental tick-budgeted scanner for `capes/` inside `host.data_files()`.
+#[derive(Debug, Default)]
+pub struct CapeScanJob {
+    phase: ScanPhase,
+}
+
+impl CapeScanJob {
+    pub fn is_active(&self) -> bool {
+        !matches!(self.phase, ScanPhase::Idle)
     }
 
-    // Group main files and companion `_sneak`, `_sprint`, `_glide`, `_swim`, `_hurt`, `_glow` files.
-    let mut raw_decoded: HashMap<String, (String, CapePixels)> = HashMap::new();
-    for name in entries {
-        let lower = name.to_ascii_lowercase();
-        if !(lower.ends_with(".png") || lower.ends_with(".gif")) {
-            continue;
+    pub fn start(&mut self, priority_ids: Vec<String>) {
+        self.phase = ScanPhase::Listing {
+            after: None,
+            pages: 0,
+            collected: Vec::new(),
+            priority: priority_ids,
+        };
+    }
+
+    fn ingest_file_bytes(
+        name: &str,
+        bytes: &[u8],
+        capes: &mut BTreeMap<String, CapeDefinition>,
+        pending_companions: &mut HashMap<String, HashMap<&'static str, CapePixels>>,
+        deadline_ms: Option<u64>,
+        now_ms: impl Fn() -> u64,
+    ) {
+        if bytes.len() as u64 > MAX_CAPE_FILE_BYTES {
+            return;
         }
-        let stem = &name[..name.len() - 4];
+        let Some(stem) = name.get(..name.len().saturating_sub(4)) else {
+            return;
+        };
         let key = sanitize_id(stem);
-        let Ok(path) = ConfigPath::new(&format!("capes/{name}")) else {
-            continue;
+        let Ok(pixels) = decode_image_auto_budgeted(name, bytes, deadline_ms, now_ms) else {
+            return;
         };
-        if let Ok(bytes) = files.read(&path) {
-            if let Ok(pixels) = decode_image_auto(&name, &bytes) {
-                raw_decoded.insert(key, (name, pixels));
+
+        if let Some((base_id, suf, st)) = split_companion_suffix(&key) {
+            if let Some(def) = capes.get_mut(base_id).filter(|d| d.origin == CapeOrigin::LocalFile) {
+                attach_companion_pixels(def, st, pixels);
+            } else {
+                pending_companions
+                    .entry(base_id.to_owned())
+                    .or_default()
+                    .insert(suf, pixels);
             }
+            return;
         }
-    }
 
-    let suffixes: [(&str, Option<CapeState>); 6] = [
-        ("_glow", None),
-        ("_sneak", Some(CapeState::Sneak)),
-        ("_sprint", Some(CapeState::Sprint)),
-        ("_glide", Some(CapeState::Glide)),
-        ("_swim", Some(CapeState::Swim)),
-        ("_hurt", Some(CapeState::Hurt)),
-    ];
-
-    let keys: Vec<String> = raw_decoded.keys().cloned().collect();
-    for key in keys {
-        // Skip companion files when building top-level cape entries.
-        if suffixes.iter().any(|(suf, _)| key.ends_with(suf)) {
-            continue;
-        }
-        let Some((_orig_name, main)) = raw_decoded.get(&key).cloned() else {
-            continue;
-        };
-
-        let mut glow = raw_decoded.get(&format!("{key}_glow")).map(|(_, px)| {
-            let (bytes, w, h) = px.frame_at(0);
+        let mut waiting = pending_companions.remove(&key).unwrap_or_default();
+        let mut glow = waiting.remove("_glow").map(|px| {
+            let (rgba, w, h) = px.frame_at(0);
             DecodedImage {
                 width: w,
                 height: h,
-                rgba: bytes.to_vec(),
+                rgba: rgba.to_vec(),
             }
         });
-        let (first_rgba, fw, fh) = main.frame_at(0);
+        let (first_rgba, fw, fh) = pixels.frame_at(0);
         let accent_rgb = accent_rgb_of(first_rgba);
         if glow.is_none() {
             glow = extract_glow_mask(fw, fh, first_rgba);
         }
-
         let mut states: [Option<CapePixels>; 5] = [None, None, None, None, None];
-        for (suf, st) in &suffixes {
+        for (suf, st) in &COMPANION_SUFFIXES {
             if let Some(state) = st {
-                if let Some((_, px)) = raw_decoded.get(&format!("{key}{suf}")) {
-                    states[state.index()] = Some(px.clone());
+                if let Some(px) = waiting.remove(*suf) {
+                    states[state.index()] = Some(px);
                 }
             }
         }
-
-        map.insert(
+        capes.insert(
             key.clone(),
             CapeDefinition {
                 id: key.clone(),
                 name: prettify_name(&key),
                 origin: CapeOrigin::LocalFile,
                 accent_rgb,
-                main,
+                main: pixels,
                 glow,
                 states,
             },
         );
     }
 
-    map
+    /// Runs at most one directory page or one file decode per tick. Returns `true` when complete.
+    pub fn step(
+        &mut self,
+        files: &dyn ConfigFiles,
+        capes: &mut BTreeMap<String, CapeDefinition>,
+        now_ms: impl Fn() -> u64,
+        budget_ms: u64,
+    ) -> bool {
+        match &mut self.phase {
+            ScanPhase::Idle => true,
+            ScanPhase::Listing {
+                after,
+                pages,
+                collected,
+                priority,
+            } => {
+                let Ok(folder) = ConfigPath::new("capes") else {
+                    self.phase = ScanPhase::Idle;
+                    return true;
+                };
+                let mut listing_done = false;
+                match files.list(&folder, after.as_deref(), 256) {
+                    Ok(page) if !page.is_empty() => {
+                        let page_len = page.len();
+                        let next_after = page.last().map(|e| e.name.clone());
+                        for entry in page {
+                            if should_accept_cape_entry(&entry.name, entry.stat.kind, entry.stat.len) {
+                                collected.push(entry.name);
+                            }
+                        }
+                        *pages = pages.saturating_add(1);
+                        let cursor_stalled = next_after.as_deref() == after.as_deref();
+                        *after = next_after;
+                        if page_len < 256 || cursor_stalled || *pages >= 2 || collected.len() >= 512 {
+                            listing_done = true;
+                        }
+                    }
+                    _ => {
+                        listing_done = true;
+                    }
+                }
+                if !listing_done {
+                    return false;
+                }
+                let taken = std::mem::take(collected);
+                let prio = std::mem::take(priority);
+                let queue = order_scan_queue(taken, &prio);
+                if queue.is_empty() {
+                    self.phase = ScanPhase::Idle;
+                    true
+                } else {
+                    self.phase = ScanPhase::Decoding {
+                        queue,
+                        pending_companions: HashMap::new(),
+                    };
+                    false
+                }
+            }
+            ScanPhase::Decoding {
+                queue,
+                pending_companions,
+            } => {
+                if let Some(name) = queue.pop_front() {
+                    if let Ok(path) = ConfigPath::new(&format!("capes/{name}")) {
+                        if let Ok(bytes) = files.read(&path) {
+                            let deadline = now_ms().saturating_add(budget_ms);
+                            Self::ingest_file_bytes(
+                                &name,
+                                &bytes,
+                                capes,
+                                pending_companions,
+                                Some(deadline),
+                                &now_ms,
+                            );
+                        }
+                    }
+                }
+                if queue.is_empty() {
+                    self.phase = ScanPhase::Idle;
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+    }
 }
 
 /// Maps a cape's standard 0..16 UVs and 2D GUI rects onto either a standalone runtime sprite or a region of `horizon/modimage`.
@@ -637,7 +841,7 @@ impl DynamicCapeTextures {
             if width <= max_w && height <= max_h {
                 (std::borrow::Cow::Borrowed(rgba), width, height)
             } else {
-                let scaled = downscale_rgba(width, height, rgba.to_vec(), max_w, max_h);
+                let scaled = downscale_rgba_slice(width, height, rgba, max_w, max_h);
                 (std::borrow::Cow::Owned(scaled.rgba), scaled.width, scaled.height)
             };
 
@@ -693,11 +897,44 @@ impl DynamicCapeTextures {
         self.bindings.remove(slot_key);
     }
 
-    pub fn flush(&mut self, host: &mut dyn ClientHost) {
-        if self.dirty && !self.canvas.is_empty() {
-            if host.mod_image(MOD_CANVAS_W, MOD_CANVAS_H, &self.canvas) {
-                self.dirty = false;
+    pub fn packed_upload_region(&self) -> Option<(u32, u32, Vec<u8>)> {
+        if self.canvas.is_empty() {
+            return None;
+        }
+        let mut upload_w = 0u32;
+        let mut upload_h = 0u32;
+        for (_, binding) in self.bindings.values() {
+            if binding.sprite == MOD_IMAGE_SPRITE {
+                let x_end = (binding.px_rect[0] + binding.px_rect[2]).ceil().max(0.0) as u32;
+                let y_end = (binding.px_rect[1] + binding.px_rect[3]).ceil().max(0.0) as u32;
+                upload_w = upload_w.max(x_end);
+                upload_h = upload_h.max(y_end);
             }
+        }
+        upload_w = upload_w.min(MOD_CANVAS_W);
+        upload_h = upload_h.min(MOD_CANVAS_H);
+        if upload_w == 0 || upload_h == 0 {
+            return None;
+        }
+        let row_bytes = (upload_w * 4) as usize;
+        let mut packed = Vec::with_capacity(row_bytes * upload_h as usize);
+        for y in 0..upload_h {
+            let start = (y * MOD_CANVAS_W * 4) as usize;
+            packed.extend_from_slice(&self.canvas[start..start + row_bytes]);
+        }
+        Some((upload_w, upload_h, packed))
+    }
+
+    pub fn flush(&mut self, host: &mut dyn ClientHost) {
+        if !self.dirty {
+            return;
+        }
+        let Some((w, h, packed)) = self.packed_upload_region() else {
+            self.dirty = false;
+            return;
+        };
+        if host.mod_image(w, h, &packed) {
+            self.dirty = false;
         }
     }
 
@@ -755,5 +992,58 @@ mod tests {
         assert!((mapped[1] - 2.0).abs() < 1e-5);
         assert!((mapped[2] - 6.0).abs() < 1e-5);
         assert!((mapped[3] - 3.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn entry_filter_checks_kind_ext_and_size() {
+        assert!(should_accept_cape_entry("Test.PNG", ConfigEntryKind::File, 1024));
+        assert!(should_accept_cape_entry("anim.gif", ConfigEntryKind::File, MAX_CAPE_FILE_BYTES));
+        assert!(!should_accept_cape_entry("huge.png", ConfigEntryKind::File, MAX_CAPE_FILE_BYTES + 1));
+        assert!(!should_accept_cape_entry("dir.png", ConfigEntryKind::Folder, 0));
+        assert!(!should_accept_cape_entry("notes.txt", ConfigEntryKind::File, 16));
+    }
+
+    #[test]
+    fn scan_prioritizes_equipped_and_attaches_companions_in_any_order() {
+        let queue = order_scan_queue(
+            vec![
+                "alpha_sneak.png".to_owned(),
+                "alpha.png".to_owned(),
+                "hero_glide.png".to_owned(),
+                "hero.png".to_owned(),
+            ],
+            &["hero".to_owned()],
+        );
+        let ordered: Vec<&str> = queue.iter().map(String::as_str).collect();
+        assert_eq!(ordered, ["hero.png", "hero_glide.png", "alpha.png", "alpha_sneak.png"]);
+
+        let (royal_rgba, _) = generate_builtin_cape("royal");
+        let main_png = encode_png_rgba(64, 32, &royal_rgba).unwrap();
+        let sneak_png = encode_png_rgba(64, 32, &royal_rgba).unwrap();
+        let glide_png = encode_png_rgba(64, 32, &royal_rgba).unwrap();
+
+        let mut capes = builtin_capes_map();
+        let mut pending = HashMap::new();
+        // Companion arrives BEFORE main:
+        CapeScanJob::ingest_file_bytes("alpha_sneak.png", &sneak_png, &mut capes, &mut pending, None, || 0);
+        assert!(!capes.contains_key("alpha"));
+        CapeScanJob::ingest_file_bytes("alpha.png", &main_png, &mut capes, &mut pending, None, || 0);
+        // Companion arrives AFTER main:
+        CapeScanJob::ingest_file_bytes("alpha_glide.png", &glide_png, &mut capes, &mut pending, None, || 0);
+
+        let alpha = capes.get("alpha").expect("alpha cape inserted");
+        assert!(alpha.states[CapeState::Sneak.index()].is_some());
+        assert!(alpha.states[CapeState::Glide.index()].is_some());
+        assert!(alpha.states[CapeState::Swim.index()].is_none());
+    }
+
+    #[test]
+    fn dynamic_textures_packs_minimal_upload_rect() {
+        let mut tex = DynamicCapeTextures::default();
+        let pixels = vec![0xAAu8; 64 * 32 * 4];
+        tex.bind_dynamic_region("active", "dyn:test:0", 0, 0, 256, 128, 64, 32, &pixels);
+        let (w, h, packed) = tex.packed_upload_region().expect("packed upload");
+        assert_eq!((w, h), (64, 32));
+        assert_eq!(packed.len(), 64 * 32 * 4);
     }
 }

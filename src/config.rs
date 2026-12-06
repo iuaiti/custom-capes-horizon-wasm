@@ -79,7 +79,7 @@ impl ParticleEffectKind {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ModConfig {
     pub capes_enabled: bool,
@@ -175,57 +175,150 @@ impl ModConfig {
         }
     }
 
-    /// Update runtime toggles from Options > Mods settings when modified there.
+    /// Applies a single host setting by key without re-clamping; returns `true` for known keys.
+    fn apply_host_setting(&mut self, host: &dyn ClientHost, key: &str) -> bool {
+        match key {
+            "capes_enabled" => {
+                if let Some(v) = host.setting_bool(key) {
+                    self.capes_enabled = v;
+                }
+            }
+            "physics_mode" => {
+                if let Some(v) = host.setting_choice(key) {
+                    self.physics_mode = v.min(2) as u8;
+                }
+            }
+            "shape" => {
+                if let Some(v) = host.setting_choice(key) {
+                    self.shape = v.min(5) as u8;
+                }
+            }
+            "material" => {
+                if let Some(v) = host.setting_choice(key) {
+                    self.material = v.min(3) as u8;
+                }
+            }
+            "motion" => {
+                if let Some(v) = host.setting_f64(key) {
+                    self.motion = v.round().clamp(0.0, 100.0) as u8;
+                }
+            }
+            "particles" => {
+                if let Some(v) = host.setting_choice(key) {
+                    self.particle_effect = v.min((ParticleEffectKind::COUNT - 1) as u32) as u8;
+                    self.particles_enabled = v != 0;
+                }
+            }
+            "glow" => {
+                if let Some(v) = host.setting_bool(key) {
+                    self.glow_enabled = v;
+                }
+            }
+            "enchanted" => {
+                if let Some(v) = host.setting_bool(key) {
+                    self.enchanted_glint = v;
+                }
+            }
+            "trail" => {
+                if let Some(v) = host.setting_bool(key) {
+                    self.motion_trail = v;
+                }
+            }
+            "sounds" => {
+                if let Some(v) = host.setting_bool(key) {
+                    self.cape_sounds = v;
+                }
+            }
+            "fx" => {
+                if let Some(v) = host.setting_bool(key) {
+                    self.cape_fx = v;
+                }
+            }
+            "wear_tear" => {
+                if let Some(v) = host.setting_f64(key) {
+                    self.wear_tear = v.round().clamp(0.0, 100.0) as u8;
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    /// Update a single setting from Options > Mods (used by `Hooks::setting_changed`).
+    pub fn pull_single_host_setting(&mut self, host: &dyn ClientHost, key: &str) -> bool {
+        if self.apply_host_setting(host, key) {
+            self.clamp();
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Update runtime toggles from Options > Mods settings at startup.
     pub fn pull_host_settings(&mut self, host: &dyn ClientHost) {
-        if let Some(v) = host.setting_bool("capes_enabled") {
-            self.capes_enabled = v;
-        }
-        if let Some(v) = host.setting_choice("physics_mode") {
-            self.physics_mode = v.min(2) as u8;
-        }
-        if let Some(v) = host.setting_choice("shape") {
-            self.shape = v.min(5) as u8;
-        }
-        if let Some(v) = host.setting_choice("material") {
-            self.material = v.min(3) as u8;
-        }
-        if let Some(v) = host.setting_f64("motion") {
-            self.motion = v.round().clamp(0.0, 100.0) as u8;
-        }
-        if let Some(v) = host.setting_choice("particles") {
-            self.particle_effect = v.min((ParticleEffectKind::COUNT - 1) as u32) as u8;
-            self.particles_enabled = v != 0;
-        }
-        if let Some(v) = host.setting_bool("glow") {
-            self.glow_enabled = v;
-        }
-        if let Some(v) = host.setting_bool("enchanted") {
-            self.enchanted_glint = v;
-        }
-        if let Some(v) = host.setting_bool("trail") {
-            self.motion_trail = v;
-        }
-        if let Some(v) = host.setting_bool("sounds") {
-            self.cape_sounds = v;
-        }
-        if let Some(v) = host.setting_bool("fx") {
-            self.cape_fx = v;
+        for key in [
+            "capes_enabled",
+            "physics_mode",
+            "shape",
+            "material",
+            "motion",
+            "particles",
+            "glow",
+            "enchanted",
+            "trail",
+            "sounds",
+            "fx",
+            "wear_tear",
+        ] {
+            let _ = self.apply_host_setting(host, key);
         }
         self.clamp();
     }
 
-    pub fn push_host_settings(&self, host: &dyn ClientHost) {
-        host.set_setting(MOD_ID, "capes_enabled", if self.capes_enabled { "true" } else { "false" });
-        host.set_setting(MOD_ID, "physics_mode", &self.physics_mode.to_string());
-        host.set_setting(MOD_ID, "shape", &self.shape.to_string());
-        host.set_setting(MOD_ID, "material", &self.material.to_string());
-        host.set_setting(MOD_ID, "motion", &self.motion.to_string());
-        host.set_setting(MOD_ID, "particles", &self.particle_effect.to_string());
-        host.set_setting(MOD_ID, "glow", if self.glow_enabled { "true" } else { "false" });
-        host.set_setting(MOD_ID, "enchanted", if self.enchanted_glint { "true" } else { "false" });
-        host.set_setting(MOD_ID, "trail", if self.motion_trail { "true" } else { "false" });
-        host.set_setting(MOD_ID, "sounds", if self.cape_sounds { "true" } else { "false" });
-        host.set_setting(MOD_ID, "fx", if self.cape_fx { "true" } else { "false" });
+    /// Persist only Options > Mods fields that changed compared to `prev`.
+    pub fn push_changed_host_settings(&self, prev: &ModConfig, host: &dyn ClientHost) {
+        let b = |v: bool| if v { "true" } else { "false" };
+        if prev.capes_enabled != self.capes_enabled {
+            host.set_setting(MOD_ID, "capes_enabled", b(self.capes_enabled));
+        }
+        if prev.physics_mode != self.physics_mode {
+            host.set_setting(MOD_ID, "physics_mode", &self.physics_mode.to_string());
+        }
+        if prev.shape != self.shape {
+            host.set_setting(MOD_ID, "shape", &self.shape.to_string());
+        }
+        if prev.material != self.material {
+            host.set_setting(MOD_ID, "material", &self.material.to_string());
+        }
+        if prev.motion != self.motion {
+            host.set_setting(MOD_ID, "motion", &self.motion.to_string());
+        }
+        if prev.particle_effect != self.particle_effect || prev.particles_enabled != self.particles_enabled {
+            let val = if self.particles_enabled { self.particle_effect } else { 0 };
+            host.set_setting(MOD_ID, "particles", &val.to_string());
+        }
+        if prev.glow_enabled != self.glow_enabled {
+            host.set_setting(MOD_ID, "glow", b(self.glow_enabled));
+        }
+        if prev.enchanted_glint != self.enchanted_glint {
+            host.set_setting(MOD_ID, "enchanted", b(self.enchanted_glint));
+        }
+        if prev.motion_trail != self.motion_trail {
+            host.set_setting(MOD_ID, "trail", b(self.motion_trail));
+        }
+        if prev.cape_sounds != self.cape_sounds {
+            host.set_setting(MOD_ID, "sounds", b(self.cape_sounds));
+        }
+        if prev.cape_fx != self.cape_fx {
+            host.set_setting(MOD_ID, "fx", b(self.cape_fx));
+        }
+        if prev.wear_tear != self.wear_tear {
+            host.set_setting(MOD_ID, "wear_tear", &self.wear_tear.to_string());
+        }
+    }
+
+    pub fn json_fields_differ(&self, other: &ModConfig) -> bool {
+        self.equipped_cape != other.equipped_cape || self.player_capes != other.player_capes
     }
 }
 
@@ -264,6 +357,7 @@ pub fn setting_specs() -> Vec<SettingSpec> {
         SettingSpec::toggle("trail", "custom_capes_hzn.setting.trail", false),
         SettingSpec::toggle("sounds", "custom_capes_hzn.setting.sounds", true),
         SettingSpec::toggle("fx", "custom_capes_hzn.setting.fx", true),
+        SettingSpec::range("wear_tear", "custom_capes_hzn.setting.wear_tear", 0.0, 100.0, 5.0, 0.0),
     ]
 }
 
@@ -325,5 +419,28 @@ mod tests {
         cfg.clamp();
         assert_eq!(cfg.particle_effect, 10);
         assert_eq!(cfg.effect_kind(), ParticleEffectKind::CherryBlossom);
+    }
+
+    #[test]
+    fn json_fields_differ_tracks_equipped_and_player_capes_only() {
+        let a = ModConfig::default();
+        let mut b = ModConfig::default();
+        b.shape = 3;
+        b.wear_tear = 50;
+        b.motion_trail = true;
+        assert!(!a.json_fields_differ(&b));
+
+        b.equipped_cape = "flame".to_owned();
+        assert!(a.json_fields_differ(&b));
+
+        b.equipped_cape = a.equipped_cape.clone();
+        b.player_capes.insert("steve".to_owned(), "royal".to_owned());
+        assert!(a.json_fields_differ(&b));
+    }
+
+    #[test]
+    fn wear_tear_is_registered_in_setting_specs() {
+        let specs = setting_specs();
+        assert!(specs.iter().any(|s| s.key == "wear_tear"));
     }
 }

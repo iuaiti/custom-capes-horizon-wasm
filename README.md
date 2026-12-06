@@ -1,6 +1,6 @@
 # Custom Capes (Horizon WASM)
 
-Clean-room **WebAssembly (`mod.wasm`)** **Custom Capes `1.1.0`** mod for **Horizon** (`api = "0.2"`, Minecraft Java 26.3), built against [`rdbtCVS/horizon`](https://github.com/rdbtCVS/horizon). Runs completely sandboxed in `mod.wasm` with no native binaries, native mixins, or unsafe native trust prompts.
+Clean-room **WebAssembly (`mod.wasm`)** **Custom Capes `1.1.1`** mod for **Horizon** (`api = "0.2"`, Minecraft Java 26.3), built against [`rdbtCVS/horizon`](https://github.com/rdbtCVS/horizon). Runs completely sandboxed in `mod.wasm` with no native binaries, native mixins, or unsafe native trust prompts.
 
 ---
 
@@ -20,12 +20,12 @@ Clean-room **WebAssembly (`mod.wasm`)** **Custom Capes `1.1.0`** mod for **Horiz
   - **Chestplate & Vanilla Elytra Behavior**: Automatically offsets the cape slightly up and back over chest armor, and cleanly hides the cape whenever wearing an Elytra so Horizon renders the vanilla Elytra untouched.
 - **Custom Textures & Animations**:
   - Supports static **`.png`** and multi-frame animated **`.gif`** capes, plus state-specific overrides (`_sneak`, `_sprint`, `_glide`, `_swim`, `_hurt`).
-  - **Hybrid WASM Texture Pipeline** (compatible with Horizon `f1bb66f` and newer `0.2` builds): built-in clean-room capes & glow masks register into `TextureAtlas::Gui` via `Hooks::register_runtime_sprites`, while custom local `.png`/`.gif` and dynamic state textures patch live into `horizon/modimage` (`ClientHost::mod_image`).
+  - **Hybrid WASM Texture Pipeline** (compatible with Horizon `8c402229` and `0.2` builds): built-in clean-room capes & glow masks register into `TextureAtlas::Gui` via `Hooks::register_runtime_sprites`, while custom local `.png`/`.gif` and dynamic state textures patch live into `horizon/modimage` (`ClientHost::mod_image`).
 
 ---
 
-## Vanilla Cape Note (Horizon `f1bb66f`)
-Horizon Nightly `f1bb66f353cf67f2aa4665293fc75c8d91186fc7` does not expose a WASM API to replace vanilla `Mob::cape` directly or hide the standalone vanilla `CapeLayer` (per-part `"cape"` hiding via `render_player_pre` was introduced later in Horizon PR `#19989`).
+## Vanilla Cape Note (Horizon `8c402229`)
+Horizon `8c402229c92778294e2a729623355f8427372a3c` does not expose a WASM API to replace vanilla `Mob::cape` directly in this clean-room renderer.
 
 - If your Minecraft account currently has an official vanilla cape equipped and you do not want both capes drawn at once, set **Options → Skin Customization → Cape: OFF**.
 - Chest armor offset and automatic cape hiding when wearing an Elytra match vanilla `CapeLayer`.
@@ -74,7 +74,7 @@ Optional companion filenames alongside `<name>.png` / `.gif`:
 
 ## GitHub Actions Build (CI)
 [`build-wasm.yml`](.github/workflows/build-wasm.yml) builds the WASM mod cleanly on Ubuntu CI without requiring local Rust compilation:
-1. Checks out `https://github.com/rdbtCVS/horizon` at pinned revision `f1bb66f353cf67f2aa4665293fc75c8d91186fc7` (compatible with Horizon `f1bb66f` and forward-compatible with newer `0.2` builds).
+1. Checks out `https://github.com/rdbtCVS/horizon` at pinned revision `8c402229c92778294e2a729623355f8427372a3c` (Horizon `0.2`).
 2. Installs the pinned Rust toolchain (`1.99.1`) with `rust-src` and `wasm32-unknown-unknown`.
 3. Runs `cargo test --lib` (`24` unit tests).
 4. Builds `cargo-horizon-mod`, stages the mod crate inside the Horizon tree, packages `custom_capes_hzn.hmod` via `cargo horizon-mod build --wasm`, validates it with `cargo horizon-mod check --json`, and uploads the `.hmod` artifact.

@@ -412,22 +412,36 @@ fn draw_cape_pixel_preview(
     let mut drew_any = false;
     for row in 0..16u32 {
         let sy = (((1.5 + row as f32) * (h as f32 / 32.0)).floor() as u32).min(h - 1);
-        for col in 0..10u32 {
-            let sx = (((1.5 + col as f32) * (w as f32 / 64.0)).floor() as u32).min(w - 1);
-            let idx = ((sy * w + sx) * 4) as usize;
-            let [r, g, b, a] = [rgba[idx], rgba[idx + 1], rgba[idx + 2], rgba[idx + 3]];
-            if a >= 128 {
-                let argb = (u32::from(a) << 24) | (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b);
-                draw.fill(
-                    [
-                        dst[0] + col as f32 * cell_w,
-                        dst[1] + row as f32 * cell_h,
-                        cell_w.ceil(),
-                        cell_h.ceil(),
-                    ],
-                    argb,
-                );
-                drew_any = true;
+        let ry = dst[1] + row as f32 * cell_h;
+        let rh = cell_h.ceil();
+        let mut run: Option<(u32, u32, u32)> = None;
+
+        for col in 0..=10u32 {
+            let next_argb = if col < 10 {
+                let sx = (((1.5 + col as f32) * (w as f32 / 64.0)).floor() as u32).min(w - 1);
+                let idx = ((sy * w + sx) * 4) as usize;
+                let [r, g, b, a] = [rgba[idx], rgba[idx + 1], rgba[idx + 2], rgba[idx + 3]];
+                (a >= 128).then(|| {
+                    (u32::from(a) << 24) | (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b)
+                })
+            } else {
+                None
+            };
+
+            match (run, next_argb) {
+                (Some((sc, cnt, color)), Some(c)) if c == color => {
+                    run = Some((sc, cnt + 1, color));
+                }
+                (Some((sc, cnt, color)), other) => {
+                    draw.fill(
+                        [dst[0] + sc as f32 * cell_w, ry, (cnt as f32 * cell_w).ceil(), rh],
+                        color,
+                    );
+                    drew_any = true;
+                    run = other.map(|c| (col, 1, c));
+                }
+                (None, Some(c)) => run = Some((col, 1, c)),
+                (None, None) => {}
             }
         }
     }

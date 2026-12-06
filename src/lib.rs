@@ -1,4 +1,4 @@
-//! Custom Capes 1.1.0 for Horizon (`mod.wasm`, API 0.2, Horizon f1bb66f) with 100% clean-room assets.
+//! Custom Capes 1.1.1 for Horizon (`mod.wasm`, API 0.2, Horizon 8c402229) with 100% clean-room assets.
 
 mod capes;
 mod commands;
@@ -8,8 +8,8 @@ mod physics;
 mod render;
 
 use capes::loader::{
-    CapeTextureBinding, DynamicCapeTextures, builtin_glow_sprite_name, builtin_runtime_sprites,
-    builtin_sprite_name, scan_capes,
+    CapeScanJob, CapeTextureBinding, DynamicCapeTextures, builtin_capes_map,
+    builtin_glow_sprite_name, builtin_runtime_sprites, builtin_sprite_name,
 };
 use capes::{CapeOrigin, CapeState};
 use commands::{CommandAction, handle_command, registered_commands};
@@ -24,13 +24,14 @@ use render::cape_renderer::{RenderPoseInfo, render_player_cape, submit_motion_tr
 
 use mod_api::{
     BlockEntityDrawContext, BlockScreenEffect, ClientHost, ClientResourcesReloadedEvent,
-    ClientSetupEvent, ClientTickPostEvent, ClientTickPreEvent, CommandEvent, DimensionKey,
-    EntityRef, EntityRenderLayer, EntityRenderState, EquipmentSlot, ExtractBlockScreenEffectEvent,
-    Flow, Hooks, InputKeyEvent, KeyAction, KeyRegistration, LayerTarget, LevelRef, PlayerModel,
-    Pose, PosedParts, RegisterClientCommandsEvent, RegisterEntityLayersEvent,
-    RegisterRuntimeSpritesEvent, Registrar, RegistrationContext, RenderPlayerPostEvent,
-    ScreenKeyPressedPreEvent, ScreenMouseButtonPressedPreEvent, ScreenMouseScrolledPreEvent,
-    ScreenRenderPostEvent, SubmitCustomGeometryEvent,
+    ClientSetupEvent, ClientStoppingEvent, ClientTickPostEvent, ClientTickPreEvent, CommandEvent,
+    DimensionKey, EntityRef, EntityRenderLayer, EntityRenderState, EquipmentSlot,
+    ExtractBlockScreenEffectEvent, Flow, Hooks, InputKeyEvent, KeyAction, KeyRegistration,
+    LayerTarget, LevelRef, PlayerModel, Pose, PosedParts, RegisterClientCommandsEvent,
+    RegisterEntityLayersEvent, RegisterRuntimeSpritesEvent, Registrar, RegistrationContext,
+    RenderPlayerPostEvent, ScreenKeyPressedPreEvent, ScreenMouseButtonPressedPreEvent,
+    ScreenMouseScrolledPreEvent, ScreenRenderPostEvent, SettingChangedEvent,
+    SubmitCustomGeometryEvent,
 };
 
 use std::borrow::Cow;
@@ -85,7 +86,10 @@ struct AppState {
     local_on_fire_until_tick: u64,
     local_under_water_until_tick: u64,
     config: ModConfig,
+    last_synced_config: ModConfig,
+    json_config_dirty: bool,
     capes: BTreeMap<String, capes::CapeDefinition>,
+    scanner: CapeScanJob,
     textures: DynamicCapeTextures,
     sims: SimulationManager,
     captured_render: HashMap<u32, CapturedRenderState>,
@@ -103,7 +107,10 @@ impl Default for AppState {
             local_on_fire_until_tick: 0,
             local_under_water_until_tick: 0,
             config: ModConfig::default(),
+            last_synced_config: ModConfig::default(),
+            json_config_dirty: false,
             capes: BTreeMap::new(),
+            scanner: CapeScanJob::default(),
             textures: DynamicCapeTextures::default(),
             sims: SimulationManager::default(),
             captured_render: HashMap::new(),
@@ -164,29 +171,55 @@ fn current_dimension_str(host: &dyn ClientHost) -> Cow<'static, str> {
     level_dimension_id(host, level)
 }
 
+fn scan_priority_ids(cfg: &ModConfig) -> Vec<String> {
+    let mut out = Vec::with_capacity(1 + cfg.player_capes.len());
+    out.push(cfg.equipped_cape.clone());
+    for id in cfg.player_capes.values() {
+        if !out.contains(id) {
+            out.push(id.clone());
+        }
+    }
+    out
+}
+
 fn ensure_loaded_and_sync_textures(host: &mut dyn ClientHost, st: &mut AppState) {
     if !st.initialized {
         st.initialized = true;
         st.config = ModConfig::load_from_files(host.config_files());
         st.config.pull_host_settings(host);
-        st.capes = scan_capes(host.data_files());
-        if !st.capes.contains_key(&st.config.equipped_cape) {
-            st.config.equipped_cape = "royal".to_owned();
-        }
+        st.last_synced_config = st.config.clone();
+        st.capes = builtin_capes_map();
+        st.reload_capes_requested = false;
+        st.wardrobe.reload_requested = false;
+        st.scanner.start(scan_priority_ids(&st.config));
+        return;
     }
 
     if st.reload_capes_requested || st.wardrobe.reload_requested {
         st.reload_capes_requested = false;
         st.wardrobe.reload_requested = false;
         st.textures.reset();
-        st.capes = scan_capes(host.data_files());
+        st.capes = builtin_capes_map();
+        st.scanner.start(scan_priority_ids(&st.config));
+        return;
     }
 
     if st.save_config_requested || st.wardrobe.save_requested {
         st.save_config_requested = false;
         st.wardrobe.save_requested = false;
-        st.config.save_to_files(host.config_files());
-        st.config.push_host_settings(host);
+        st.config.push_changed_host_settings(&st.last_synced_config, host);
+        if st.config.json_fields_differ(&st.last_synced_config) {
+            st.json_config_dirty = true;
+        }
+        st.last_synced_config = st.config.clone();
+    } else if st.scanner.is_active() {
+        let done = st
+            .scanner
+            .step(host.data_files(), &mut st.capes, || host.millis(), 25);
+        if done && !st.capes.contains_key(&st.config.equipped_cape) {
+            st.config.equipped_cape = "royal".to_owned();
+            st.last_synced_config.equipped_cape = "royal".to_owned();
+        }
     }
 }
 
@@ -297,55 +330,20 @@ fn entity_sprinting(
     })
 }
 
-fn sync_active_cape_textures(host: &mut dyn ClientHost, st: &mut AppState) {
+fn sync_active_cape_textures(
+    host: &mut dyn ClientHost,
+    st: &mut AppState,
+    local_state: Option<CapeState>,
+) {
     let now_ms = host.millis();
-    let tick_count = st.tick_count;
-    let under_water_until = st.local_under_water_until_tick;
-    let local_state = host
-        .local_player()
-        .and_then(|p| {
-            let e = p.entity();
-            let l = host.living(e)?;
-            let captured = st
-                .captured_render
-                .get(&e.id())
-                .copied()
-                .filter(|c| tick_count.saturating_sub(c.tick_captured) <= 2);
-            let gliding = l.is_gliding(host).unwrap_or(false);
-            let (visually_swimming, crouching, _, _, _) =
-                resolve_player_pose(host, e, gliding, captured, false);
-            let in_water = entity_in_water(host, e, captured);
-            let under_water = entity_under_water(
-                host,
-                e,
-                in_water,
-                visually_swimming,
-                true,
-                tick_count,
-                under_water_until,
-            );
-            let vel = e.velocity(host).unwrap_or([0.0; 3]);
-            let sprinting = entity_sprinting(
-                host,
-                e,
-                [vel[0] as f32, vel[1] as f32, vel[2] as f32],
-                crouching,
-                visually_swimming,
-                gliding,
-            );
-            Some(CapeState::select(
-                crouching,
-                sprinting,
-                gliding,
-                visually_swimming || under_water,
-                l.health(host).unwrap_or(20.0),
-                l.max_health(host).unwrap_or(20.0),
-            ))
-        })
-        .flatten();
 
-    if let Some(def) = st.capes.get(&st.config.equipped_cape) {
-        if def.origin == CapeOrigin::Builtin && local_state.is_none() {
+    if let Some(def) = st
+        .capes
+        .get(&st.config.equipped_cape)
+        .or_else(|| st.capes.get("royal"))
+    {
+        let has_state_override = local_state.is_some_and(|s| def.states[s.index()].is_some());
+        if def.origin == CapeOrigin::Builtin && !has_state_override {
             st.textures.bind_static(
                 "active",
                 &format!("builtin:{}", def.id),
@@ -497,16 +495,34 @@ impl Hooks for CustomCapesMod {
         }
     }
 
+    fn setting_changed(&self, host: &mut dyn ClientHost, event: &mut SettingChangedEvent<'_>) {
+        if event.mod_id != MOD_ID {
+            return;
+        }
+        with_state(|st| {
+            if st.config.pull_single_host_setting(host, event.key) {
+                st.last_synced_config = st.config.clone();
+            }
+        });
+    }
+
+    fn client_stopping(&self, host: &mut dyn ClientHost, _event: &mut ClientStoppingEvent) {
+        with_state(|st| {
+            if st.initialized && st.json_config_dirty {
+                st.config.save_to_files(host.config_files());
+                st.json_config_dirty = false;
+                st.last_synced_config = st.config.clone();
+            }
+        });
+    }
+
     fn client_tick_post(&self, host: &mut dyn ClientHost, _event: &mut ClientTickPostEvent) {
         if !host.playing() {
             return;
         }
         with_state(|st| {
-            st.config.pull_host_settings(host);
-            sync_active_cape_textures(host, st);
-
             // Step local player cape physics simulation and emit ambient particles.
-            if let Some(player) = host.local_player() {
+            let local_state = if let Some(player) = host.local_player() {
                 let ent = player.entity();
                 let eid = ent.id();
                 let captured = st
@@ -533,10 +549,16 @@ impl Hooks for CustomCapesMod {
                 let thundering = level.and_then(|l| l.is_thundering(host)).unwrap_or(false);
                 let dim = level_dimension_id(host, level);
 
-                let (gliding, health) = host
+                let (gliding, health, max_health) = host
                     .living(ent)
-                    .map(|l| (l.is_gliding(host).unwrap_or(false), l.health(host).unwrap_or(20.0)))
-                    .unwrap_or((false, 20.0));
+                    .map(|l| {
+                        (
+                            l.is_gliding(host).unwrap_or(false),
+                            l.health(host).unwrap_or(20.0),
+                            l.max_health(host).unwrap_or(20.0),
+                        )
+                    })
+                    .unwrap_or((false, 20.0, 20.0));
                 let alive = health > 0.0;
 
                 let (visually_swimming, crouching, _, _, _) =
@@ -590,7 +612,20 @@ impl Hooks for CustomCapesMod {
                         sim.env.maybe_spawn_particles(host, st.tick_count, pos, body_yaw, effect, pkeys);
                     }
                 }
-            }
+
+                CapeState::select(
+                    crouching,
+                    sprinting,
+                    gliding,
+                    visually_swimming || under_water,
+                    health,
+                    max_health,
+                )
+            } else {
+                None
+            };
+
+            sync_active_cape_textures(host, st, local_state);
 
             if st.tick_count % 120 == 0 {
                 let tick_now = st.tick_count;
@@ -609,7 +644,11 @@ impl Hooks for CustomCapesMod {
             else {
                 return;
             };
-            let Some(def) = st.capes.get(&cape_id) else {
+            let Some(def) = st
+                .capes
+                .get(&cape_id)
+                .or_else(|| event.who.local.then(|| st.capes.get("royal")).flatten())
+            else {
                 return;
             };
             let eid = event.player.id;
