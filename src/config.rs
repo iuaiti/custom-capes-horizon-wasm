@@ -193,7 +193,7 @@ impl ModConfig {
             self.motion = v.round().clamp(0.0, 100.0) as u8;
         }
         if let Some(v) = host.setting_choice("particles") {
-            self.particle_effect = v.min(ParticleEffectKind::COUNT - 1) as u8;
+            self.particle_effect = v.min((ParticleEffectKind::COUNT - 1) as u32) as u8;
             self.particles_enabled = v != 0;
         }
         if let Some(v) = host.setting_bool("glow") {
