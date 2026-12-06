@@ -1,6 +1,6 @@
 # Custom Capes (Horizon WASM)
 
-Clean-room **WebAssembly (`mod.wasm`)** **Custom Capes `1.0.2`** mod for **Horizon** (`api = "0.2"`, Minecraft Java 26.3), built against [`rdbtCVS/horizon`](https://github.com/rdbtCVS/horizon). Runs completely sandboxed in `mod.wasm` with no native binaries, native mixins, or unsafe native trust prompts.
+Clean-room **WebAssembly (`mod.wasm`)** **Custom Capes `1.1.0`** mod for **Horizon** (`api = "0.2"`, Minecraft Java 26.3), built against [`rdbtCVS/horizon`](https://github.com/rdbtCVS/horizon). Runs completely sandboxed in `mod.wasm` with no native binaries, native mixins, or unsafe native trust prompts.
 
 ---
 
@@ -16,7 +16,7 @@ Clean-room **WebAssembly (`mod.wasm`)** **Custom Capes `1.0.2`** mod for **Horiz
   - **Enchanted Glint**: Animated diagonal violet-lavender shimmer pass over active cape quads.
   - **Motion Trail**: World-space translucent ribbon frames emitted during high-speed movement/flight.
   - **Wear & Tear**: Deterministic procedural edge notches (`0..100%`).
-  - **Weather & Biome Reactivity**: Rain/water saturation (`CapeWet` darkening + animated falling water beads), Nether/fire updrafts, End low-gravity float, vanilla-sound cape rustling (`CapeSounds`), and 9 ambient particle trails (`souls, embers, soul_fire, snow, sparkles, hearts, notes, magic, glow`).
+  - **Weather & Biome Reactivity**: Rain/water saturation (`CapeWet` darkening + animated falling water beads), Nether/fire updrafts, End low-gravity float, vanilla-sound cape rustling (`CapeSounds`), and 10 ambient particle trails (`souls, embers, soul_fire, snow, sparkles, hearts, notes, magic, glow, cherry`).
   - **Chestplate & Vanilla Elytra Behavior**: Automatically offsets the cape slightly up and back over chest armor, and cleanly hides the cape whenever wearing an Elytra so Horizon renders the vanilla Elytra untouched.
 - **Custom Textures & Animations**:
   - Supports static **`.png`** and multi-frame animated **`.gif`** capes, plus state-specific overrides (`_sneak`, `_sprint`, `_glide`, `_swim`, `_hurt`).
@@ -59,6 +59,7 @@ Optional companion filenames alongside `<name>.png` / `.gif`:
 - `/capes physics <vanilla|stick|cloth>` — Switch cape physics mode (`vanilla` is default)
 - `/capes shape <classic|tattered|pointed|short|royal|tassels>` — Switch cape silhouette
 - `/capes material <cloth|silk|leather|chainmail>` — Switch fabric physics material
+- `/capes particles <off|souls|embers|soul_fire|snow|sparkles|hearts|notes|magic|glow|cherry>` — Switch ambient cape particle effect
 - `/capes player <player> <cape_id|clear>` — Assign a local cape override to another player
 - `/capes reload` — Rescan `horizon-mod-data/custom_capes_hzn/capes/`
 
@@ -75,7 +76,7 @@ Optional companion filenames alongside `<name>.png` / `.gif`:
 [`build-wasm.yml`](.github/workflows/build-wasm.yml) builds the WASM mod cleanly on Ubuntu CI without requiring local Rust compilation:
 1. Checks out `https://github.com/rdbtCVS/horizon` at pinned revision `f1bb66f353cf67f2aa4665293fc75c8d91186fc7` (compatible with Horizon `f1bb66f` and forward-compatible with newer `0.2` builds).
 2. Installs the pinned Rust toolchain (`1.99.1`) with `rust-src` and `wasm32-unknown-unknown`.
-3. Runs `cargo test --lib` (`20` unit tests).
+3. Runs `cargo test --lib` (`24` unit tests).
 4. Builds `cargo-horizon-mod`, stages the mod crate inside the Horizon tree, packages `custom_capes_hzn.hmod` via `cargo horizon-mod build --wasm`, validates it with `cargo horizon-mod check --json`, and uploads the `.hmod` artifact.
 
 ---

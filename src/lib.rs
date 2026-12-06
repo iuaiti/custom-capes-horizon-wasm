@@ -1,4 +1,4 @@
-//! Custom Capes 1.0.2 for Horizon (`mod.wasm`, API 0.2, Horizon f1bb66f) with 100% clean-room assets.
+//! Custom Capes 1.1.0 for Horizon (`mod.wasm`, API 0.2, Horizon f1bb66f) with 100% clean-room assets.
 
 mod capes;
 mod commands;

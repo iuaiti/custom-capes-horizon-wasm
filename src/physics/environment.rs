@@ -166,7 +166,13 @@ impl CapeEnvironment {
         effect: ParticleEffectKind,
         keys: &RegisteredParticles,
     ) {
-        if effect == ParticleEffectKind::None || tick_count.saturating_sub(self.last_particle_tick) < 3 {
+        let cadence = match effect {
+            ParticleEffectKind::CherryBlossom => 4,
+            _ => 3,
+        };
+        if effect == ParticleEffectKind::None
+            || tick_count.saturating_sub(self.last_particle_tick) < cadence
+        {
             return;
         }
         self.last_particle_tick = tick_count;
@@ -180,16 +186,27 @@ impl CapeEnvironment {
         let back_x = sy as f64 * 0.35;
         let back_z = -cy as f64 * 0.35;
         let r = smooth_noise(self.seed.wrapping_add(tick_count as u32), tick_count as f32 * 0.37);
-        let jitter_x = (r - 0.5) as f64 * 0.5;
-        let jitter_z = (smooth_noise(self.seed ^ 0x1234, tick_count as f32 * 0.53) - 0.5) as f64 * 0.5;
+        let spread = if effect == ParticleEffectKind::CherryBlossom {
+            0.65
+        } else {
+            0.5
+        };
+        let jitter_x = (r - 0.5) as f64 * spread;
+        let jitter_z =
+            (smooth_noise(self.seed ^ 0x1234, tick_count as f32 * 0.53) - 0.5) as f64 * spread;
+        let y_at = match effect {
+            ParticleEffectKind::CherryBlossom => pos[1] + 0.85 + (r as f64) * 0.70,
+            _ => pos[1] + 0.55 + (r as f64) * 0.75,
+        };
         let at = [
             pos[0] + back_x + jitter_x,
-            pos[1] + 0.55 + (r as f64) * 0.75,
+            y_at,
             pos[2] + back_z + jitter_z,
         ];
         let vel = match effect {
             ParticleEffectKind::Embers | ParticleEffectKind::SoulFire => [0.0, 0.03, 0.0],
             ParticleEffectKind::Snow => [0.0, -0.02, 0.0],
+            ParticleEffectKind::CherryBlossom => [0.0, -0.015, 0.0],
             ParticleEffectKind::Notes => [(r as f64), 0.02, 0.0],
             _ => [0.0, 0.015, 0.0],
         };
@@ -212,6 +229,7 @@ pub struct RegisteredParticles {
     pub note: Option<ParticleKey>,
     pub enchant: Option<ParticleKey>,
     pub glow: Option<ParticleKey>,
+    pub cherry_leaves: Option<ParticleKey>,
 }
 
 impl RegisteredParticles {
@@ -226,6 +244,7 @@ impl RegisteredParticles {
             note: Some(r.particle_key("minecraft:note")),
             enchant: Some(r.particle_key("minecraft:enchant")),
             glow: Some(r.particle_key("minecraft:glow")),
+            cherry_leaves: Some(r.particle_key("minecraft:cherry_leaves")),
         }
     }
 
@@ -241,6 +260,7 @@ impl RegisteredParticles {
             ParticleEffectKind::Notes => self.note,
             ParticleEffectKind::Magic => self.enchant,
             ParticleEffectKind::Glow => self.glow,
+            ParticleEffectKind::CherryBlossom => self.cherry_leaves,
         }
     }
 }

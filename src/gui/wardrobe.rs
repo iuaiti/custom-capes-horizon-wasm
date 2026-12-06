@@ -357,7 +357,7 @@ impl WardrobeScreenState {
                     self.save_requested = true;
                 }
                 GuiAction::CycleParticles => {
-                    cfg.particle_effect = (cfg.particle_effect + 1) % 10;
+                    cfg.particle_effect = ((usize::from(cfg.particle_effect) + 1) % ParticleEffectKind::COUNT) as u8;
                     cfg.particles_enabled = cfg.particle_effect != 0;
                     self.save_requested = true;
                 }

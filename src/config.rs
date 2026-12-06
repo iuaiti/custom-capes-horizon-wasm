@@ -22,10 +22,11 @@ pub enum ParticleEffectKind {
     Notes = 7,
     Magic = 8,
     Glow = 9,
+    CherryBlossom = 10,
 }
 
 impl ParticleEffectKind {
-    pub const LABELS: [&'static str; 10] = [
+    pub const LABELS: [&'static str; 11] = [
         "Off",
         "Souls",
         "Embers",
@@ -36,7 +37,9 @@ impl ParticleEffectKind {
         "Notes",
         "Magic",
         "Glow",
+        "Cherry Blossom",
     ];
+    pub const COUNT: usize = Self::LABELS.len();
 
     pub fn from_index(idx: usize) -> Self {
         match idx {
@@ -49,7 +52,25 @@ impl ParticleEffectKind {
             7 => Self::Notes,
             8 => Self::Magic,
             9 => Self::Glow,
+            10 => Self::CherryBlossom,
             _ => Self::None,
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "off" | "none" => Some(Self::None),
+            "souls" | "soul" => Some(Self::Souls),
+            "embers" | "flame" | "fire" => Some(Self::Embers),
+            "soul_fire" | "soulfire" => Some(Self::SoulFire),
+            "snow" | "snowflake" => Some(Self::Snow),
+            "sparkles" | "end_rod" => Some(Self::Sparkles),
+            "hearts" | "heart" => Some(Self::Hearts),
+            "notes" | "note" => Some(Self::Notes),
+            "magic" | "enchant" => Some(Self::Magic),
+            "glow" => Some(Self::Glow),
+            "cherry" | "cherry_leaves" | "cherry_blossom" | "sakura" => Some(Self::CherryBlossom),
+            _ => None,
         }
     }
 
@@ -107,7 +128,7 @@ impl ModConfig {
         self.shape = self.shape.min(5);
         self.material = self.material.min(3);
         self.motion = self.motion.min(100);
-        self.particle_effect = self.particle_effect.min(9);
+        self.particle_effect = self.particle_effect.min((ParticleEffectKind::COUNT - 1) as u8);
         self.wear_tear = self.wear_tear.min(100);
         if self.equipped_cape.trim().is_empty() {
             self.equipped_cape = "royal".to_owned();
@@ -172,7 +193,7 @@ impl ModConfig {
             self.motion = v.round().clamp(0.0, 100.0) as u8;
         }
         if let Some(v) = host.setting_choice("particles") {
-            self.particle_effect = v.min(9) as u8;
+            self.particle_effect = v.min(ParticleEffectKind::COUNT - 1) as u8;
             self.particles_enabled = v != 0;
         }
         if let Some(v) = host.setting_bool("glow") {
@@ -285,5 +306,24 @@ mod tests {
         let parsed: ModConfig = serde_json::from_slice(legacy_json).unwrap();
         assert_eq!(parsed.physics_mode(), CapePhysicsMode::Vanilla);
         assert_eq!(parsed.physics_mode, 0);
+    }
+
+    #[test]
+    fn cherry_blossom_particle_lookup_and_clamp() {
+        assert_eq!(ParticleEffectKind::from_index(10), ParticleEffectKind::CherryBlossom);
+        assert_eq!(ParticleEffectKind::CherryBlossom.label(), "Cherry Blossom");
+        assert_eq!(ParticleEffectKind::from_name("cherry"), Some(ParticleEffectKind::CherryBlossom));
+        assert_eq!(ParticleEffectKind::from_name("sakura"), Some(ParticleEffectKind::CherryBlossom));
+        assert_eq!(
+            ParticleEffectKind::from_name("cherry_blossom"),
+            Some(ParticleEffectKind::CherryBlossom)
+        );
+        assert_eq!(ParticleEffectKind::from_name("cherry_leaves"), Some(ParticleEffectKind::CherryBlossom));
+
+        let mut cfg = ModConfig::default();
+        cfg.particle_effect = 99;
+        cfg.clamp();
+        assert_eq!(cfg.particle_effect, 10);
+        assert_eq!(cfg.effect_kind(), ParticleEffectKind::CherryBlossom);
     }
 }

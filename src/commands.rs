@@ -1,6 +1,6 @@
 //! Client commands `/capes` registered via `register_client_commands` and handled in `command`.
 
-use crate::config::ModConfig;
+use crate::config::{ModConfig, ParticleEffectKind};
 use crate::physics::style::{CapeMaterial, CapeShape};
 use crate::physics::vanilla::CapePhysicsMode;
 use mod_api::{ClientHost, Command, Text};
@@ -14,6 +14,7 @@ pub fn registered_commands() -> Vec<Command> {
         Command::new("capes physics <mode:word>"),
         Command::new("capes shape <shape:word>"),
         Command::new("capes material <material:word>"),
+        Command::new("capes particles <effect:word>"),
         Command::new("capes player <player:word> <cape:word>"),
     ]
 }
@@ -95,6 +96,19 @@ pub fn handle_command(
                 actions.push(CommandAction::SaveConfig);
                 msg(host, format!("Cape material set to {}.", val.label()));
             }
+            Some("particles") => {
+                let Some(val) = parts.get(2).and_then(|s| ParticleEffectKind::from_name(s)) else {
+                    msg(
+                        host,
+                        "Particles: off, souls, embers, soul_fire, snow, sparkles, hearts, notes, magic, glow, cherry",
+                    );
+                    return true;
+                };
+                cfg.particle_effect = val as u8;
+                cfg.particles_enabled = val != ParticleEffectKind::None;
+                actions.push(CommandAction::SaveConfig);
+                msg(host, format!("Cape particles set to {}.", val.label()));
+            }
             Some("player") => {
                 let (Some(player_name), Some(cape_id)) = (parts.get(2), parts.get(3)) else {
                     msg(host, "Usage: /capes player <player_name> <cape_id|clear>");
@@ -114,7 +128,10 @@ pub fn handle_command(
                 }
             }
             _ => {
-                msg(host, "Subcommands: equip, physics, shape, material, player, list, reload");
+                msg(
+                    host,
+                    "Subcommands: equip, physics, shape, material, particles, player, list, reload",
+                );
             }
         }
         return true;
