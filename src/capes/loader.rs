@@ -378,11 +378,6 @@ pub fn decode_gif_budgeted(
     }))
 }
 
-#[cfg(test)]
-pub fn decode_gif(bytes: &[u8]) -> Result<CapePixels, String> {
-    decode_gif_budgeted(bytes, None, || 0)
-}
-
 fn decode_image_auto_budgeted(
     filename: &str,
     bytes: &[u8],
