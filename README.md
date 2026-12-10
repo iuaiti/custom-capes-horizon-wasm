@@ -1,6 +1,6 @@
 # Custom Capes (Horizon WASM)
 
-Clean-room **WebAssembly (`mod.wasm`)** **Custom Capes `1.1.1`** mod for **Horizon** (`api = "0.2"`, Minecraft Java 26.3), built against [`rdbtCVS/horizon`](https://github.com/rdbtCVS/horizon). Runs completely sandboxed in `mod.wasm` with no native binaries, native mixins, or unsafe native trust prompts.
+Clean-room **WebAssembly (`mod.wasm`)** **Custom Capes `1.1.1`** mod for **Horizon** (`api = "0.2"`, Minecraft Java 26.3), built against [`horizon-rust/horizon`](https://github.com/horizon-rust/horizon). Runs completely sandboxed in `mod.wasm` with no native binaries, native mixins, or unsafe native trust prompts.
 
 ---
 
@@ -74,7 +74,7 @@ Optional companion filenames alongside `<name>.png` / `.gif`:
 
 ## GitHub Actions Build (CI)
 [`build-wasm.yml`](.github/workflows/build-wasm.yml) builds the WASM mod cleanly on Ubuntu CI without requiring local Rust compilation:
-1. Checks out `https://github.com/rdbtCVS/horizon` at pinned revision `8c402229c92778294e2a729623355f8427372a3c` (Horizon `0.2`).
+1. Checks out `https://github.com/horizon-rust/horizon` at pinned revision `8c402229c92778294e2a729623355f8427372a3c` (Horizon `0.2`).
 2. Installs the pinned Rust toolchain (`1.99.1`) with `rust-src` and `wasm32-unknown-unknown`.
 3. Runs `cargo test --lib` (`24` unit tests).
 4. Builds `cargo-horizon-mod`, stages the mod crate inside the Horizon tree, packages `custom_capes_hzn.hmod` via `cargo horizon-mod build --wasm`, validates it with `cargo horizon-mod check --json`, and uploads the `.hmod` artifact.
